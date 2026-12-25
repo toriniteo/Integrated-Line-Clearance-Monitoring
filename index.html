@@ -1,0 +1,3018 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Integrated Line Clearance Monitoring — Andon Digital C23</title>
+  <meta name="description" content="Prototipe Integrated Line Clearance Monitoring System (Andon Digital Kode C23) untuk Mesin Produksi. Sesuai CPOB dan ISO 9241-210." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f2a4a'/%3E%3Crect x='8' y='8' width='48' height='48' rx='10' fill='%2314b8a6'/%3E%3Ctext x='32' y='40' font-family='sans-serif' font-size='22' font-weight='800' fill='%2308182b' text-anchor='middle'%3EC23%3C/text%3E%3C/svg%3E" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace']
+          },
+          colors: {
+            pharma: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              500: '#14b8a6',
+              600: '#0d9488',
+              700: '#0f766e',
+              900: '#0f2a4a',
+              950: '#08182b'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Chart.js via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- Google Fonts untuk Keterbacaan Area Produksi (ISO 9241-210) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =====================================================================
+       GAYA KUSTOM ISO 9241-210:2019 (KONTRAS TINGGI & RAMAH AREA PRODUKSI)
+       ===================================================================== */
+    :root {
+      --andon-waiting: #dc2626;
+      --andon-waiting-dark: #991b1b;
+      --andon-process: #d97706;
+      --andon-process-dark: #92400e;
+      --andon-done: #059669;
+      --andon-done-dark: #065f46;
+      --andon-idle: #64748b;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Animasi Peringatan Visual Berkedip (SLA Alert > 3 menit) */
+    @keyframes slaFlashBorder {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.72), 0 10px 25px -5px rgba(220, 38, 38, 0.25);
+        border-color: #dc2626;
+      }
+      50% {
+        box-shadow: 0 0 0 8px rgba(220, 38, 38, 0), 0 10px 25px -5px rgba(220, 38, 38, 0.45);
+        border-color: #ef4444;
+      }
+    }
+
+    @keyframes slaFlashBg {
+      0%, 100% {
+        background-color: #dc2626;
+        color: #ffffff;
+      }
+      50% {
+        background-color: #991b1b;
+        color: #fee2e2;
+      }
+    }
+
+    @keyframes softPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.72; transform: scale(1.06); }
+    }
+
+    @keyframes syncPing {
+      0% { transform: scale(1); opacity: 0.9; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    .sla-breach-card {
+      animation: slaFlashBorder 1.15s ease-in-out infinite;
+    }
+
+    .sla-breach-banner {
+      animation: slaFlashBg 1.15s ease-in-out infinite;
+    }
+
+    .status-dot-pulse {
+      animation: softPulse 1.4s ease-in-out infinite;
+    }
+
+    /* Fallback aman bila Tailwind CDN sedang offline/lambat */
+    .hidden {
+      display: none !important;
+    }
+
+    #syncDot {
+      position: relative;
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+
+    .sync-dot-active::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background-color: #10b981;
+      pointer-events: none;
+      animation: syncPing 1.2s ease-out 2;
+    }
+
+    /* Mode Display TV / Wallboard */
+    body.wallboard-mode .hide-in-wallboard {
+      display: none !important;
+    }
+    body.wallboard-mode .wallboard-scale-title {
+      font-size: 1.75rem !important;
+    }
+    body.wallboard-mode .wallboard-timer {
+      font-size: 3.25rem !important;
+      line-height: 1.1 !important;
+    }
+
+    /* Scrollbar rapi untuk tabel audit trail */
+    .custom-scrollbar::-webkit-scrollbar {
+      height: 8px;
+      width: 8px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.45);
+      border-radius: 999px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.7);
+    }
+
+    /* Fallback gaya tombol fokus aksesibel */
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 3px solid rgba(13, 148, 136, 0.55);
+      outline-offset: 2px;
+    }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #0f172a !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors duration-200">
+
+  <!-- =====================================================================
+       HEADER UTAMA & NAVIGASI PERSISTEN
+       ===================================================================== -->
+  <header class="sticky top-0 z-40 bg-[#0f2a4a] text-white border-b border-slate-700/80 shadow-md no-print">
+    <div class="max-w-[1440px] mx-auto px-3 sm:px-6 py-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+
+        <!-- Identitas Perusahaan & Sistem -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="min-w-0 leading-tight">
+            <h1 class="text-sm sm:text-base font-extrabold tracking-tight truncate">
+              Integrated Line Clearance Monitoring
+            </h1>
+            <p class="text-[11px] sm:text-xs text-slate-300 truncate">
+              Andon Digital C23 &bull; <span id="hdrMachineLabel" class="font-semibold text-teal-300">Mesin Produksi</span>
+            </p>
+          </div>
+        </div>
+
+        <!-- Status Real-time, Jam WIB, Audio, Display & Role Switcher -->
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+
+          <!-- Indikator Sinkronisasi Antar Tab -->
+          <div id="syncIndicator" title="Status sinkronisasi real-time antar tab browser (localStorage)"
+               class="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-[11px] font-medium text-emerald-300">
+            <span id="syncDot" class="relative inline-flex w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span id="syncLabel" class="tabular-nums">Sync Aktif</span>
+          </div>
+
+          <!-- Jam WIB Real-time -->
+          <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/90 border border-slate-700 font-mono text-xs font-bold tabular-nums text-white">
+            <span class="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
+            <span id="liveClockWib">--:--:-- WIB</span>
+          </div>
+
+          <!-- Tombol Audio Alarm -->
+          <button id="btnToggleAudio" type="button"
+                  class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700"
+                  title="Aktifkan/Nonaktifkan notifikasi suara beep SLA Alert">
+            <span id="audioIcon">🔊</span>
+            <span id="audioLabel" class="hidden sm:inline">Alarm On</span>
+          </button>
+
+          <!-- Tombol Mode Layar TV / Gelap -->
+          <button id="btnToggleTheme" type="button"
+                  class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-slate-800 border-slate-600 text-slate-100 hover:bg-slate-700"
+                  title="Ganti kontras tampilan Terang / Gelap Display TV">
+            <span id="themeIcon">🌙</span>
+            <span class="hidden lg:inline">Display</span>
+          </button>
+
+          <!-- Tombol Ganti Peran (KF-01 Role Switcher) -->
+          <button id="btnOpenRoleModal" type="button"
+                  class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-sm border border-teal-400/50 transition cursor-pointer">
+            <span id="currentRoleBadgeIcon" aria-hidden="true">👷</span>
+            <span id="currentRoleLabel">Operator</span>
+            <span class="text-[10px] opacity-85 border-l border-teal-300/50 pl-1.5 hidden sm:inline">Ganti</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigasi 3 Tampilan Utama + Panel Konfigurasi -->
+      <nav aria-label="Navigasi tampilan utama" class="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 custom-scrollbar hide-in-wallboard">
+        <button data-view="operator" type="button"
+                class="nav-tab shrink-0 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer border">
+          <span>1. Terminal Operator</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/15 font-mono">KF-02/04</span>
+        </button>
+        <button data-view="dashboard" type="button"
+                class="nav-tab shrink-0 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer border">
+          <span>2. Dashboard Monitoring</span>
+          <span id="navActiveBadge" class="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-500/40 font-mono tabular-nums">0</span>
+        </button>
+        <button data-view="analytics" type="button"
+                class="nav-tab shrink-0 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer border">
+          <span>3. Rekap Log &amp; Benchmark C23</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/15 font-mono">KF-07</span>
+        </button>
+        <button data-view="settings" type="button" id="navSettingsBtn"
+                class="nav-tab shrink-0 ml-auto px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer border">
+          <span>⚙ Konfigurasi</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- BANNER PERINGATAN SLA BREACH GLOBAL (muncul jika ada panggilan WAITING > 3 menit) -->
+  <div id="globalSlaBanner" class="hidden sla-breach-banner sticky top-[104px] z-30 shadow-lg border-b-2 border-red-900 no-print">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 text-sm font-extrabold">
+        <span class="text-lg">🚨</span>
+        <span id="globalSlaText">PERINGATAN SLA: Ada panggilan menunggu melebihi target respons 3 menit!</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnBannerJumpDashboard" type="button"
+                class="px-3 py-1 rounded-md bg-white text-red-700 hover:bg-red-50 text-xs font-extrabold cursor-pointer">
+          Lihat Antrean FIFO
+        </button>
+        <button id="btnBannerMute" type="button"
+                class="px-2.5 py-1 rounded-md bg-red-950/60 text-white border border-white/30 hover:bg-red-950 text-xs font-bold cursor-pointer">
+          Bisukan Sementara
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KONTEN UTAMA -->
+  <main class="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+
+    <!-- Notice Hak Akses / Kepatuhan Ringkas -->
+    <div id="roleNoticeBar" class="hide-in-wallboard flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs shadow-sm">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="font-bold text-slate-700 dark:text-slate-200">Peran Aktif:</span>
+        <span id="noticeRolePill" class="px-2 py-0.5 rounded-full font-bold text-[11px]"></span>
+        <span id="noticePermissionText" class="text-slate-600 dark:text-slate-300"></span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnOpenSecondTab" type="button"
+                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold border border-slate-300 dark:border-slate-600 cursor-pointer">
+          ↗ Buka Tab ke-2 (Uji Sync)
+        </button>
+      </div>
+    </div>
+
+    <!-- =================================================================
+         TAMPILAN 1: TERMINAL ANDON OPERATOR (KF-02 & KF-04)
+         ================================================================= -->
+    <section id="view-operator" class="view-section space-y-5" aria-label="Terminal Andon Operator">
+
+      <!-- Pengingat Kepatuhan CPOB -->
+      <div class="rounded-2xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/50 dark:border-amber-600 px-4 py-3.5 shadow-sm flex items-start gap-3">
+        <div class="w-9 h-9 rounded-xl bg-amber-500 text-amber-950 flex items-center justify-center font-black text-lg shrink-0">!</div>
+        <div class="text-xs sm:text-sm leading-relaxed">
+          <p class="font-extrabold text-amber-950 dark:text-amber-200 uppercase tracking-wide text-[11px] mb-0.5">
+            Pengingat Wajib CPOB &bull; Bukan Pengganti Pemeriksaan Fisik / Batch Record
+          </p>
+          <p class="font-semibold text-amber-900 dark:text-amber-100">
+            "Pastikan Stage A1/A2 (SUCU) telah selesai sebelum menekan Call. Siapkan Batch Record fisik saat status ON PROCESS."
+          </p>
+        </div>
+      </div>
+
+      <!-- Grid 2 Kolom: Form Panggilan & Panel Status Pos Live -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- Kolom Kiri: Form One-Tap Andon Call -->
+        <div class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+          <div class="bg-[#0f2a4a] text-white px-5 py-3.5 flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base sm:text-lg font-extrabold tracking-tight">Terminal Panggilan Andon Operator</h2>
+              <p class="text-xs text-slate-300">Kirim permintaan Line Clearance (Kode C23) dengan pencatatan waktu otomatis (T<sub>C</sub>)</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-teal-500/20 text-teal-200 border border-teal-400/40 font-mono text-[11px] font-bold shrink-0">KF-02 &bull; KF-04</span>
+          </div>
+
+          <div class="p-4 sm:p-6 space-y-5">
+            <!-- Notice jika bukan Operator / Admin -->
+            <div id="opReadOnlyAlert" class="hidden rounded-xl border border-sky-300 bg-sky-50 dark:bg-sky-950/50 dark:border-sky-700 p-3 text-xs font-semibold text-sky-900 dark:text-sky-200 flex items-center justify-between gap-2">
+              <span>Mode Lihat Saja: Hanya peran <strong>Operator</strong> (atau <strong>Engineering/Admin</strong>) yang dapat mengirim Andon Call.</span>
+              <button type="button" onclick="openRoleModal()" class="underline font-extrabold shrink-0 cursor-pointer">Ganti ke Operator</button>
+            </div>
+
+            <!-- Baris 1: Pos Mesin, Inisial Operator, Shift -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="sm:col-span-1">
+                <label for="opStation" class="block text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-1.5">
+                  Pos Mesin <span class="text-red-600">*</span>
+                </label>
+                <select id="opStation" class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm font-bold text-slate-900 dark:text-white focus:border-teal-600 transition">
+                </select>
+              </div>
+
+              <div>
+                <label for="opInitial" class="block text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-1.5">
+                  Inisial Operator <span class="text-red-600">*</span>
+                </label>
+                <input id="opInitial" type="text" maxlength="8" autocomplete="off" placeholder="MTE"
+                       class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm font-mono font-bold uppercase text-slate-900 dark:text-white focus:border-teal-600 transition" />
+              </div>
+
+              <div>
+                <label for="opShift" class="block text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-1.5">
+                  Shift Kerja <span class="text-red-600">*</span>
+                </label>
+                <select id="opShift" class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm font-bold text-slate-900 dark:text-white focus:border-teal-600 transition">
+                </select>
+              </div>
+            </div>
+
+            <!-- Baris 2: Nomor Batch -->
+            <div>
+              <label for="opBatch" class="block text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-1.5">
+                Nomor Batch <span class="text-red-600">*</span>
+              </label>
+              <div class="flex gap-2">
+                <input id="opBatch" type="text" maxlength="32" autocomplete="off" placeholder="Contoh: B2611-MTF-04"
+                       class="flex-1 rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base font-mono font-bold uppercase text-slate-900 dark:text-white focus:border-teal-600 transition" />
+                <button id="btnGenBatch" type="button" title="Isi contoh nomor batch otomatis"
+                        class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer">
+                  Contoh
+                </button>
+              </div>
+            </div>
+
+            <!-- Baris 3: Jenis Proses (A2 vs A1) -->
+            <div>
+              <span class="block text-xs font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-2">
+                Jenis Proses Line Clearance <span class="text-red-600">*</span>
+              </span>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Jenis Proses">
+                <button type="button" data-process="A2"
+                        class="process-btn p-3.5 rounded-xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-3">
+                  <div>
+                    <div class="font-extrabold text-sm">Antar-Batch (A2)</div>
+                    <div class="text-xs opacity-80">Ganti batch produk yang sama</div>
+                  </div>
+                  <span class="font-mono font-black text-base px-2.5 py-1 rounded-lg bg-slate-900/10 dark:bg-white/10">A2</span>
+                </button>
+                <button type="button" data-process="A1"
+                        class="process-btn p-3.5 rounded-xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-3">
+                  <div>
+                    <div class="font-extrabold text-sm">Ganti Produk (A1)</div>
+                    <div class="text-xs opacity-80">Pembersihan penuh beda produk</div>
+                  </div>
+                  <span class="font-mono font-black text-base px-2.5 py-1 rounded-lg bg-slate-900/10 dark:bg-white/10">A1</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Baris 4: Checkbox Disposisi QA -->
+            <label for="opNeedsQa" class="flex items-start gap-3 p-3.5 rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70 hover:border-teal-500 transition cursor-pointer select-none">
+              <input id="opNeedsQa" type="checkbox" class="mt-0.5 w-5 h-5 accent-teal-600 rounded cursor-pointer" />
+              <div>
+                <div class="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>Perlu Cek QA (Disposisi QA)</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200">OPSIONAL / KRITIS</span>
+                </div>
+                <p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Centang bila memerlukan verifikasi/persetujuan disposisi dari petugas Quality Assurance (QA) di pos ini.
+                </p>
+              </div>
+            </label>
+
+            <!-- Peringatan Duplikasi Panggilan -->
+            <div id="opDuplicateGuard" class="hidden rounded-xl border-2 border-red-500 bg-red-50 dark:bg-red-950/60 p-3.5 text-xs sm:text-sm text-red-900 dark:text-red-100 font-semibold flex items-start gap-2.5">
+              <span class="text-lg leading-none">🔒</span>
+              <div>
+                <p class="font-extrabold">Pencegahan Panggilan Ganda Aktif (ISO/IEC 25010)</p>
+                <p id="opDuplicateMsg" class="mt-0.5 opacity-95"></p>
+              </div>
+            </div>
+
+            <!-- TOMBOL BESAR ONE-TAP ANDON CALL -->
+            <div class="pt-1">
+              <button id="btnOneTapCall" type="button"
+                      class="w-full min-h-[84px] rounded-2xl bg-red-600 hover:bg-red-700 active:scale-[0.99] disabled:bg-slate-400 disabled:dark:bg-slate-700 disabled:cursor-not-allowed text-white shadow-lg shadow-red-600/25 border-b-4 border-red-800 disabled:border-slate-500 transition flex flex-col items-center justify-center px-4 py-3 cursor-pointer">
+                <span id="btnCallTitle" class="text-xl sm:text-2xl font-black tracking-wide uppercase flex items-center gap-2.5">
+                  <span>🔔</span>
+                  <span>ONE-TAP ANDON CALL</span>
+                </span>
+                <span id="btnCallSubtitle" class="text-xs sm:text-sm font-semibold text-red-100 mt-1">
+                  Tekan untuk memanggil Supervisor / QA &amp; catat Call Time (T<sub>C</sub>) otomatis
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Kolom Kanan: Monitor Status Pos Terpilih & Timer Berjalan -->
+        <div class="lg:col-span-5 space-y-5">
+          <div id="opLiveStatusCard" class="bg-white dark:bg-slate-900 rounded-2xl border-2 border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div id="opStatusHeader" class="px-5 py-3.5 bg-slate-700 text-white flex items-center justify-between gap-2 transition-colors">
+              <div>
+                <p class="text-[11px] uppercase tracking-wider font-bold opacity-85">Status Pos Terpilih</p>
+                <h3 id="opStatusStationName" class="text-xl font-black tracking-tight">Stripping</h3>
+              </div>
+              <span id="opStatusBadge" class="px-3 py-1.5 rounded-xl bg-white/20 text-white font-mono text-xs sm:text-sm font-black tracking-wide uppercase">
+                IDLE
+              </span>
+            </div>
+
+            <div class="p-5 space-y-4">
+              <!-- Timer Besar Elapsed Waiting / Total -->
+              <div class="rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 text-center">
+                <p id="opTimerLabel" class="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Elapsed Waiting Time
+                </p>
+                <div id="opTimerValue" class="font-mono text-5xl sm:text-6xl font-extrabold tabular-nums tracking-tight text-slate-900 dark:text-white mt-1">
+                  00:00
+                </div>
+                <div class="mt-2.5 flex items-center justify-center gap-2 text-xs font-bold flex-wrap">
+                  <span id="opSlaChip" class="px-2.5 py-1 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                    Target SLA Respons: &le; 3 menit
+                  </span>
+                  <span id="opC23Chip" class="px-2.5 py-1 rounded-full bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200">
+                    Standar C23: &le; 20 menit
+                  </span>
+                </div>
+              </div>
+
+              <!-- Progress Bar SLA Response & Standar C23 -->
+              <div class="space-y-3">
+                <div>
+                  <div class="flex justify-between text-xs font-bold mb-1">
+                    <span class="text-slate-600 dark:text-slate-300">SLA Response Time (WT<sub>R</sub>)</span>
+                    <span id="opSlaProgressText" class="font-mono tabular-nums text-slate-700 dark:text-slate-200">00:00 / 03:00</span>
+                  </div>
+                  <div class="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div id="opSlaProgressBar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="flex justify-between text-xs font-bold mb-1">
+                    <span class="text-slate-600 dark:text-slate-300">Total Waktu Line Clearance (W<sub>T</sub>)</span>
+                    <span id="opC23ProgressText" class="font-mono tabular-nums text-slate-700 dark:text-slate-200">00:00 / 20:00</span>
+                  </div>
+                  <div class="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div id="opC23ProgressBar" class="h-full bg-teal-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Detail Transaksi Aktif Pos -->
+              <div id="opActiveMeta" class="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700 text-xs">
+                <div class="flex justify-between px-3 py-2">
+                  <span class="text-slate-500 dark:text-slate-400 font-semibold">ID Log / Batch</span>
+                  <span id="opMetaBatch" class="font-mono font-bold text-slate-900 dark:text-white">&mdash;</span>
+                </div>
+                <div class="flex justify-between px-3 py-2">
+                  <span class="text-slate-500 dark:text-slate-400 font-semibold">Jenis Proses / QA</span>
+                  <span id="opMetaProcess" class="font-bold text-slate-900 dark:text-white">&mdash;</span>
+                </div>
+                <div class="flex justify-between px-3 py-2">
+                  <span class="text-slate-500 dark:text-slate-400 font-semibold">Operator / Shift</span>
+                  <span id="opMetaOperator" class="font-bold text-slate-900 dark:text-white">&mdash;</span>
+                </div>
+                <div class="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-700 text-center bg-slate-50 dark:bg-slate-800/60">
+                  <div class="p-2">
+                    <div class="text-[10px] font-bold text-slate-500 uppercase">Call (T<sub>C</sub>)</div>
+                    <div id="opMetaTc" class="font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">--:--:--</div>
+                  </div>
+                  <div class="p-2">
+                    <div class="text-[10px] font-bold text-slate-500 uppercase">Resp (T<sub>R</sub>)</div>
+                    <div id="opMetaTr" class="font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">--:--:--</div>
+                  </div>
+                  <div class="p-2">
+                    <div class="text-[10px] font-bold text-slate-500 uppercase">Selesai (T<sub>S</sub>)</div>
+                    <div id="opMetaTs" class="font-mono font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">--:--:--</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Ringkasan Cepat Semua Pos -->
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm p-4">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">Ringkasan Cepat Lini Produksi</h3>
+              <span class="text-[11px] font-semibold text-slate-500">Klik pos untuk memilih</span>
+            </div>
+            <div id="opMiniStationList" class="grid grid-cols-2 gap-2.5"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         TAMPILAN 2: DASHBOARD MONITORING TERPUSAT (KF-03, KF-05, KF-06)
+         ================================================================= -->
+    <section id="view-dashboard" class="view-section hidden space-y-5" aria-label="Dashboard Monitoring Terpusat">
+
+      <!-- Toolbar Kontrol Display & Demo -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white wallboard-scale-title">
+            Dashboard Monitoring Terpusat — Andon C23
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+            Status real-time pos pengemasan primer, antrean prioritas FIFO, dan peringatan SLA respons &le; <span class="cfg-sla-text font-bold">3</span> menit.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 no-print">
+          <button id="btnToggleWallboard" type="button"
+                  class="px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 cursor-pointer">
+            🖥 Mode Display TV
+          </button>
+          <button id="btnTestAudio" type="button"
+                  class="px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 cursor-pointer">
+            🔔 Tes Alarm
+          </button>
+          <button id="btnDemoFastForward" type="button" title="Simulasikan panggilan WAITING melewati SLA 3 menit untuk uji alarm visual & audio"
+                  class="hide-in-wallboard px-3 py-2 rounded-xl text-xs font-bold border border-amber-400 bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/50 dark:hover:bg-amber-900 text-amber-950 dark:text-amber-200 cursor-pointer">
+            ⏩ Uji SLA Alert (+3,5 mnt)
+          </button>
+        </div>
+      </div>
+
+      <!-- 4 KARTU KPI REAL-TIME -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 p-4 shadow-sm">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Active Call</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-red-500" id="kpiActiveDot"></span>
+          </div>
+          <div id="kpiActiveCalls" class="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-slate-900 dark:text-white mt-1.5">0</div>
+          <div id="kpiActiveBreakdown" class="text-[11px] sm:text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
+            0 Waiting &bull; 0 On Process
+          </div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 p-4 shadow-sm">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Rata-rata WT<sub>R</sub></span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">SLA &le; <span class="cfg-sla-text">3</span>m</span>
+          </div>
+          <div class="flex items-baseline gap-1 mt-1.5">
+            <span id="kpiAvgWtr" class="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-slate-900 dark:text-white">0,00</span>
+            <span class="text-xs font-bold text-slate-500">mnt</span>
+          </div>
+          <div id="kpiWtrSub" class="text-[11px] sm:text-xs font-semibold mt-1 text-emerald-700 dark:text-emerald-400">
+            Target &le; 3,00 mnt
+          </div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 p-4 shadow-sm">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Rata-rata W<sub>T</sub></span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-900/60 text-teal-800 dark:text-teal-200">C23 &le; <span class="cfg-c23-text">20</span>m</span>
+          </div>
+          <div class="flex items-baseline gap-1 mt-1.5">
+            <span id="kpiAvgWt" class="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-slate-900 dark:text-white">0,00</span>
+            <span class="text-xs font-bold text-slate-500">mnt</span>
+          </div>
+          <div id="kpiWtSub" class="text-[11px] sm:text-xs font-semibold mt-1 text-slate-600 dark:text-slate-300">
+            Standar C23: 20,00 mnt
+          </div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 p-4 shadow-sm">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Kepatuhan C23</span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200">AS-IS: 0%</span>
+          </div>
+          <div class="flex items-baseline gap-1 mt-1.5">
+            <span id="kpiCompliance" class="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-slate-900 dark:text-white">0,0</span>
+            <span class="text-base font-extrabold text-slate-500">%</span>
+          </div>
+          <div id="kpiComplianceSub" class="text-[11px] sm:text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
+            0 dari 0 siklus memenuhi (&le; 20 mnt)
+          </div>
+        </div>
+      </div>
+
+      <!-- KARTU STATUS REAL-TIME PER POS (KONTRAS TINGGI) -->
+      <div>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="text-sm font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+            Status Real-Time Pos Mesin
+          </h3>
+          <div class="flex flex-wrap items-center gap-3 text-[11px] font-bold">
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-red-600"></span>WAITING</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-amber-500"></span>ON PROCESS</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-emerald-600"></span>COMPLETED</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-slate-400"></span>IDLE</span>
+          </div>
+        </div>
+        <div id="stationCardsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"></div>
+      </div>
+
+      <!-- DAFTAR ANTREAN AKTIF (FIFO QUEUE) & SLA ALERT -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#0f2a4a] text-white flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold">Daftar Antrean Aktif — FIFO Queue &amp; SLA Alert (KF-06)</h3>
+            <p class="text-[11px] text-slate-300">Diurutkan otomatis berdasarkan waktu panggilan masuk paling awal (First-In, First-Out)</p>
+          </div>
+          <span id="fifoCountPill" class="px-3 py-1 rounded-full bg-white/15 font-mono text-xs font-bold tabular-nums">0 Antrean</span>
+        </div>
+
+        <div class="overflow-x-auto custom-scrollbar">
+          <table class="w-full text-left text-xs sm:text-sm min-w-[780px]">
+            <thead class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[11px] font-extrabold border-b border-slate-300 dark:border-slate-700">
+              <tr>
+                <th class="px-4 py-3 text-center w-14">Rank</th>
+                <th class="px-4 py-3">ID Log</th>
+                <th class="px-4 py-3">Pos Mesin</th>
+                <th class="px-4 py-3">Batch &amp; Proses</th>
+                <th class="px-4 py-3">Operator / Shift</th>
+                <th class="px-4 py-3">Call Time (T<sub>C</sub>)</th>
+                <th class="px-4 py-3">Elapsed</th>
+                <th class="px-4 py-3">Status &amp; SLA</th>
+                <th class="px-4 py-3 text-right">Aksi Kewenangan</th>
+              </tr>
+            </thead>
+            <tbody id="fifoTableBody" class="divide-y divide-slate-200 dark:divide-slate-700"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         TAMPILAN 3: REKAPITULASI LOG, ANALITIK & BENCHMARK C23 (KF-07)
+         ================================================================= -->
+    <section id="view-analytics" class="view-section hidden space-y-5" aria-label="Rekapitulasi Log Waktu dan Benchmark C23">
+
+      <!-- Header & Tombol Aksi Data -->
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            Rekapitulasi Log Waktu, Analitik &amp; Benchmark C23
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+            Kalkulasi otomatis WT<sub>R</sub> = T<sub>R</sub> &minus; T<sub>C</sub>, W<sub>P</sub> = T<sub>S</sub> &minus; T<sub>R</sub>, dan W<sub>T</sub> = T<sub>S</sub> &minus; T<sub>C</sub> terhadap standar C23 (&le; <span class="cfg-c23-text font-bold">20</span> menit).
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 no-print">
+          <button id="btnExportCsv" type="button"
+                  class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer flex items-center gap-1.5">
+            <span>⬇ Export CSV (Excel)</span>
+          </button>
+          <button id="btnLoadToBe" type="button"
+                  class="px-3 py-2 rounded-xl text-xs font-bold bg-[#0f2a4a] hover:bg-slate-800 text-white shadow-sm cursor-pointer">
+            ↻ Load Simulasi TO-BE (20 Siklus)
+          </button>
+          <button id="btnLoadAsIs" type="button"
+                  class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-sm cursor-pointer">
+            ↺ Load Aktual AS-IS (20 Siklus)
+          </button>
+          <button id="btnResetLogs" type="button"
+                  class="px-3 py-2 rounded-xl text-xs font-bold border-2 border-red-300 text-red-700 hover:bg-red-50 dark:border-red-700 dark:text-red-300 dark:hover:bg-red-950/60 cursor-pointer">
+            🗑 Reset Log
+          </button>
+        </div>
+      </div>
+
+      <!-- Baris Grafik Benchmark (Chart.js) -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div class="xl:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 p-4 sm:p-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                Perbandingan Benchmark: AS-IS vs TO-BE vs Log Saat Ini
+              </h3>
+              <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                Rata-rata WT<sub>R</sub>, W<sub>P</sub>, dan W<sub>T</sub> (menit) terhadap Standar C23 (20,00 mnt)
+              </p>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200 font-mono text-[11px] font-bold">
+              C23 = 20,00 mnt
+            </span>
+          </div>
+          <div class="relative h-[300px] sm:h-[330px] w-full">
+            <canvas id="benchmarkChart"></canvas>
+          </div>
+        </div>
+
+        <div class="xl:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 p-4 sm:p-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                Tren Total Time (W<sub>T</sub>) per Siklus
+              </h3>
+              <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                Hijau = OK (&le; 20 mnt) &bull; Merah = OVER (&gt; 20 mnt)
+              </p>
+            </div>
+            <span id="chartTrendCount" class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">20 siklus</span>
+          </div>
+          <div class="relative h-[300px] sm:h-[330px] w-full">
+            <canvas id="cycleTrendChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabel Ringkasan Perbandingan Benchmark Laporan (Tabel 4.9) -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+        <div class="px-5 py-3 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+            Ringkasan Kinerja &amp; Proyeksi Efisiensi (Acuan Laporan Kelompok 1)
+          </h3>
+          <span id="projSavingBadge" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200">
+            Proyeksi TO-BE: 10,57 jam-mesin / bulan
+          </span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs sm:text-sm min-w-[640px]">
+            <thead class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] uppercase font-extrabold border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th class="px-4 py-2.5">Indikator Kinerja</th>
+                <th class="px-4 py-2.5 text-right">Baseline AS-IS</th>
+                <th class="px-4 py-2.5 text-right">Simulasi TO-BE</th>
+                <th class="px-4 py-2.5 text-right">Log Saat Ini (Live)</th>
+                <th class="px-4 py-2.5 text-right">Target / Standar</th>
+                <th class="px-4 py-2.5 text-right">Delta vs AS-IS</th>
+              </tr>
+            </thead>
+            <tbody id="benchmarkSummaryBody" class="divide-y divide-slate-200 dark:divide-slate-700 font-medium"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tabel Audit Trail (Log Transaksi) -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+              Audit Trail — Log Transaksi Line Clearance
+            </h3>
+            <p id="auditMetaCount" class="text-xs text-slate-500 dark:text-slate-400">Menampilkan 0 transaksi</p>
+          </div>
+
+          <!-- Filter Bar -->
+          <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            <input id="logSearch" type="search" placeholder="Cari ID, Batch, Operator..."
+                   class="flex-1 lg:w-52 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium" />
+            <select id="logFilterStation" class="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold">
+              <option value="">Semua Pos</option>
+            </select>
+            <select id="logFilterShift" class="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold">
+              <option value="">Semua Shift</option>
+            </select>
+            <select id="logFilterStatus" class="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold">
+              <option value="">Semua Status</option>
+              <option value="OK">OK (&le; 20 mnt)</option>
+              <option value="OVER">OVER (&gt; 20 mnt)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto custom-scrollbar max-h-[520px]">
+          <table class="w-full text-left text-xs min-w-[1060px]">
+            <thead class="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[11px] font-extrabold border-b border-slate-300 dark:border-slate-700">
+              <tr>
+                <th class="px-3.5 py-3">ID Log</th>
+                <th class="px-3.5 py-3">Tanggal</th>
+                <th class="px-3.5 py-3">Pos Mesin</th>
+                <th class="px-3.5 py-3">Shift</th>
+                <th class="px-3.5 py-3">Operator</th>
+                <th class="px-3.5 py-3">Batch</th>
+                <th class="px-3.5 py-3">Proses</th>
+                <th class="px-3.5 py-3 text-center">QA</th>
+                <th class="px-3.5 py-3 text-right">T<sub>C</sub></th>
+                <th class="px-3.5 py-3 text-right">T<sub>R</sub></th>
+                <th class="px-3.5 py-3 text-right">T<sub>S</sub></th>
+                <th class="px-3.5 py-3 text-right">WT<sub>R</sub> (m)</th>
+                <th class="px-3.5 py-3 text-right">W<sub>P</sub> (m)</th>
+                <th class="px-3.5 py-3 text-right">W<sub>T</sub> (m)</th>
+                <th class="px-3.5 py-3 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody id="auditTableBody" class="divide-y divide-slate-200 dark:divide-slate-700 font-mono"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+        * Catatan Audit &amp; Kepatuhan: Data TO-BE (rata-rata 19,45 mnt; 75% kepatuhan) merupakan proyeksi hasil simulasi skenario dari Laporan PASTI Kelompok 1, sedangkan AS-IS (rata-rata 35,30 mnt; 0% kepatuhan) adalah baseline aktual 20 siklus pada Mesin Produksi. Seluruh log disimpan lokal di <code>localStorage</code> browser untuk keperluan prototipe.
+      </p>
+    </section>
+
+    <!-- =================================================================
+         PANEL KONFIGURASI SISTEM (KHUSUS ENGINEERING / ADMIN)
+         ================================================================= -->
+    <section id="view-settings" class="view-section hidden space-y-5" aria-label="Konfigurasi Sistem Engineering Admin">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+        <div class="bg-[#0f2a4a] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base sm:text-lg font-extrabold">Konfigurasi Sistem &amp; Parameter Standar (Engineering / Admin)</h2>
+            <p class="text-xs text-slate-300">Perubahan langsung tersimpan di <code>localStorage</code> dan tersinkron ke seluruh tab. Default permanen berada di <code>const CONFIG</code> bagian atas <code>&lt;script&gt;</code>.</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg bg-amber-400/20 text-amber-200 border border-amber-300/40 text-[11px] font-bold">ISO/IEC 27001 RBAC</span>
+        </div>
+
+        <div id="settingsLockAlert" class="hidden m-5 rounded-xl border-2 border-amber-400 bg-amber-50 dark:bg-amber-950/50 p-4 text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+          <span>🔒 Akses Terbatas: Hanya peran <strong>Engineering / Admin</strong> yang dapat mengubah parameter konfigurasi sistem.</span>
+          <button type="button" onclick="openRoleModal()" class="px-3 py-1.5 rounded-lg bg-amber-500 text-amber-950 font-extrabold text-xs shrink-0 cursor-pointer">Login Admin</button>
+        </div>
+
+        <form id="settingsForm" class="p-5 sm:p-6 space-y-6">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label for="cfgSlaInput" class="block text-xs font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-1.5">
+                Target SLA Response Time (menit)
+              </label>
+              <input id="cfgSlaInput" type="number" min="0.5" max="60" step="0.5"
+                     class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 font-mono font-bold text-sm" />
+            </div>
+            <div>
+              <label for="cfgC23Input" class="block text-xs font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-1.5">
+                Standar Total Time C23 (menit)
+              </label>
+              <input id="cfgC23Input" type="number" min="5" max="120" step="1"
+                     class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 font-mono font-bold text-sm" />
+            </div>
+            <div>
+              <label for="cfgMonthlyFreq" class="block text-xs font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-1.5">
+                Asumsi Frekuensi / Bulan (siklus)
+              </label>
+              <input id="cfgMonthlyFreq" type="number" min="1" max="500" step="1"
+                     class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 font-mono font-bold text-sm" />
+            </div>
+            <div>
+              <label for="cfgDefaultOp" class="block text-xs font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-1.5">
+                Inisial Operator Default
+              </label>
+              <input id="cfgDefaultOp" type="text" maxlength="8"
+                     class="w-full rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 font-mono font-bold uppercase text-sm" />
+            </div>
+          </div>
+
+          <!-- Kelola Daftar Pos Mesin -->
+          <div class="space-y-3">
+            <label class="block text-xs font-extrabold uppercase text-slate-600 dark:text-slate-300">
+              Daftar Pos Mesin Aktif
+            </label>
+            <div id="cfgStationList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+            <div class="flex flex-wrap gap-2 max-w-lg pt-1">
+              <input id="cfgNewStationName" type="text" maxlength="32" placeholder="Nama pos baru (mis. Blistering 04)"
+                     class="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold" />
+              <button id="btnAddStation" type="button"
+                      class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer">
+                + Tambah Pos
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-700">
+            <button id="btnRestoreConfig" type="button"
+                    class="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer">
+              Pulihkan Default CONFIG
+            </button>
+            <button id="btnSaveConfig" type="submit"
+                    class="px-5 py-2.5 rounded-xl bg-[#0f2a4a] hover:bg-slate-800 text-white text-xs sm:text-sm font-extrabold shadow-sm cursor-pointer">
+              Simpan Konfigurasi
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- FOOTER KEPATUHAN -->
+  <footer class="max-w-[1440px] mx-auto px-3 sm:px-6 pb-6 pt-2 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 no-print">
+    <div>
+      &copy; 2026 Prototipe Integrated Line Clearance Monitoring (Andon Digital Kode C23) &bull; Mesin Produksi
+    </div>
+    <div>
+      Acuan: CPOB &bull; ISO 9241-210:2019 &bull; SNI ISO/IEC 27001:2022 &bull; ISO/IEC 25010:2023
+    </div>
+  </footer>
+
+  <!-- =====================================================================
+       MODAL ROLE SWITCHER (LOGIN SIMULASI + PASSWORD - KF-01)
+       ===================================================================== -->
+  <div id="roleModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="roleModalTitle">
+    <div class="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden">
+      <div class="bg-[#0f2a4a] text-white px-5 py-4 flex items-center justify-between gap-2">
+        <div>
+          <h2 id="roleModalTitle" class="text-base sm:text-lg font-extrabold">Pilih Peran Pengguna (Login Simulasi &bull; KF-01)</h2>
+          <p class="text-xs text-slate-300">Akun Supervisor, QA, dan Engineering/Admin dilindungi password (ISO/IEC 27001)</p>
+        </div>
+        <button id="btnCloseRoleModal" type="button" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div id="roleCardsGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+
+        <!-- Panel Verifikasi Password (muncul untuk Supervisor, QA, Engineering/Admin) -->
+        <form id="roleAuthPanel" class="hidden rounded-xl border-2 border-[#0f2a4a] dark:border-teal-500 bg-slate-50 dark:bg-slate-800/90 p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
+              <span>🔒</span>
+              <span id="roleAuthTitle">Masukkan Password</span>
+            </div>
+            <button id="btnCancelRoleAuth" type="button" class="text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer">Batal</button>
+          </div>
+          <div class="flex gap-2">
+            <input id="rolePasswordInput" type="password" autocomplete="off" placeholder="Masukkan password peran..."
+                   class="flex-1 rounded-xl border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm font-mono font-bold text-slate-900 dark:text-white focus:border-teal-600 transition" />
+            <button id="btnToggleRolePwd" type="button" title="Tampilkan / Sembunyikan password"
+                    class="px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-sm cursor-pointer">
+              👁
+            </button>
+          </div>
+          <p id="roleAuthError" class="hidden text-xs font-bold text-red-600 dark:text-red-400">Password salah. Silakan coba lagi.</p>
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button id="btnSubmitRoleAuth" type="submit"
+                    class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-extrabold shadow-sm cursor-pointer">
+              Masuk
+            </button>
+          </div>
+        </form>
+
+        <div class="rounded-xl bg-slate-100 dark:bg-slate-800 p-3 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 flex-wrap">
+          <span>💡 <strong>Tip Demo 2 Tab:</strong> Buka tab ke-2 sebagai <strong>Supervisor</strong> lalu kirim Call dari tab <strong>Operator</strong>.</span>
+          <button type="button" onclick="openSecondTab()" class="text-teal-700 dark:text-teal-300 font-extrabold underline cursor-pointer">Buka Tab ke-2</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFIKASI -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none no-print"></div>
+
+  <!-- =====================================================================
+       SCRIPT UTAMA (CONFIG TERPUSAT + LOGIKA APLIKASI VANILLA JS)
+       ===================================================================== -->
+  <script>
+    /* =======================================================================
+       1. KONFIGURASI UTAMA APLIKASI (MUDAH DIEDIT DI SATU TEMPAT)
+       Ubah daftar pos mesin, shift, target SLA, standar C23, password peran,
+       atau data dummy di bawah ini tanpa perlu mencari-cari ke bagian lain.
+       ======================================================================= */
+    const CONFIG = {
+      // Identitas Perusahaan & Sistem
+      APP_NAME: 'Integrated Line Clearance Monitoring System (Andon Digital)',
+      COMPANY_NAME: '',
+      LINE_CODE: 'C23',
+      PRIMARY_MACHINE: 'Mesin Produksi',
+
+      // Kunci Penyimpanan localStorage (digunakan juga untuk sinkronisasi antar tab)
+      STORAGE_KEY: 'andon_c23_state_v1',
+      SESSION_ROLE_KEY: 'andon_c23_tab_role_v1', // disimpan di sessionStorage agar 2 tab bisa beda peran!
+
+      // Parameter Waktu Standar (dalam menit)
+      SLA_RESPONSE_MINUTES: 3,      // Target SLA Response Time (WT_R <= 3 menit)
+      STANDARD_C23_MINUTES: 20,     // Standar Total Time Line Clearance Kode C23 (W_T <= 20 menit)
+      ALERT_REPEAT_SECONDS: 15,     // Interval pengulangan beep alarm saat SLA terlewati
+      AUTO_IDLE_SUGGEST: true,
+
+      // Asumsi Proyeksi Efisiensi (dari Laporan Kelompok 1)
+      MONTHLY_LC_FREQUENCY: 40,     // Asumsi 40 aktivitas Line Clearance / bulan
+      CHANGEOVER_STANDARD_MIN: 65,  // Standar changeover antar-batch (menit)
+
+      // Inisial Operator Default
+      DEFAULT_OPERATOR_INITIAL: 'MTE',
+
+      // Daftar Pos Mesin Default (dapat ditambah/ubah di sini atau via panel Admin)
+      STATIONS: [
+        { id: 'stripping', name: 'Stripping', area: 'Mesin Produksi' },
+        { id: 'blistering-02', name: 'Blistering 02', area: 'Pengemasan Primer' },
+        { id: 'stripping-03', name: 'Stripping 03', area: 'Pengemasan Primer' },
+        { id: 'granulasi-01', name: 'Granulasi Primer 01', area: 'Area Granulasi' }
+      ],
+
+      // Daftar Shift Kerja (sesuai laporan)
+      SHIFTS: [
+        { id: 'Shift 1', label: 'Shift 1 (07.00 - 15.00)' },
+        { id: 'Shift 2', label: 'Shift 2 (15.00 - 23.00)' }
+      ],
+
+      // Jenis Proses Line Clearance
+      PROCESS_TYPES: {
+        A2: { code: 'A2', label: 'Antar-Batch (A2)', short: 'Antar-Batch' },
+        A1: { code: 'A1', label: 'Ganti Produk (A1)', short: 'Ganti Produk' }
+      },
+
+      // Contoh nomor batch realistis untuk demo / data simulasi
+      SAMPLE_BATCHES: [
+        'B2611-MTF-04', 'B2611-PCT-11', 'B2611-AMX-02', 'B2611-OBH-07',
+        'B2611-AML-09', 'B2611-SIM-03', 'B2611-OMZ-05', 'B2611-CET-12'
+      ],
+
+      // Definisi 4 Peran Pengguna, Password Simulasi & Hak Akses (KF-01 / ISO 27001)
+      // Catatan: Ubah nilai `password` di bawah ini sesuai kebutuhan demo/internal.
+      // `password: null` artinya peran tersebut dapat langsung diakses tanpa password.
+      ROLES: {
+        operator: {
+          id: 'operator',
+          label: 'Operator',
+          icon: '👷',
+          password: null, // Tanpa password (default pos lini)
+          badgeClass: 'bg-sky-100 text-sky-900 dark:bg-sky-900/60 dark:text-sky-200',
+          desc: 'Mengirim permintaan Andon Call & melihat timer status pos.',
+          defaultView: 'operator',
+          perms: { call: true, respond: false, complete: false, setIdle: false, analytics: true, exportCsv: false, manageData: false, config: false }
+        },
+        supervisor: {
+          id: 'supervisor',
+          label: 'Supervisor',
+          icon: '🧑‍💼',
+          password: 'SPV2026', // Ubah password Supervisor di sini
+          badgeClass: 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200',
+          desc: 'Memantau antrean FIFO, merespons panggilan, & menyelesaikan LC.',
+          defaultView: 'dashboard',
+          perms: { call: false, respond: true, complete: true, setIdle: true, analytics: true, exportCsv: true, manageData: false, config: false }
+        },
+        qa: {
+          id: 'qa',
+          label: 'QA',
+          icon: '🔬',
+          password: 'QA2026', // Ubah password QA di sini
+          badgeClass: 'bg-indigo-100 text-indigo-900 dark:bg-indigo-900/60 dark:text-indigo-200',
+          desc: 'Merespons & menyelesaikan cek mutu (Disposisi QA) & audit trail.',
+          defaultView: 'dashboard',
+          perms: { call: false, respond: true, complete: true, setIdle: true, analytics: true, exportCsv: true, manageData: false, config: false }
+        },
+        admin: {
+          id: 'admin',
+          label: 'Engineering / Admin',
+          icon: '🛠️',
+          password: 'ADMIN2026', // Ubah password Engineering / Admin di sini
+          badgeClass: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200',
+          desc: 'Akses penuh: analitik benchmark, export CSV, reset data, & konfigurasi.',
+          defaultView: 'analytics',
+          perms: { call: true, respond: true, complete: true, setIdle: true, analytics: true, exportCsv: true, manageData: true, config: true }
+        }
+      },
+
+      // Angka Benchmark Resmi dari Laporan PASTI Kelompok 1 (Tabel 4.7, 4.8, 4.9)
+      BENCHMARK: {
+        asIs: {
+          label: 'Baseline AS-IS',
+          wtr: 16.15,        // Rata-rata waktu tunggu respons (323 / 20)
+          wp: 19.15,         // Rata-rata waktu pemeriksaan (383 / 20)
+          wt: 35.30,         // Rata-rata total waktu (706 / 20)
+          compliance: 0,     // 0/20 siklus memenuhi C23 (0%)
+          changeover: 80.30
+        },
+        toBe: {
+          label: 'Simulasi TO-BE',
+          wtr: 2.85,         // Rata-rata waktu tunggu respons (57 / 20)
+          wp: 16.60,         // Rata-rata waktu pemeriksaan (332 / 20)
+          wt: 19.45,         // Rata-rata total waktu (389 / 20)
+          compliance: 75,    // 15/20 siklus memenuhi C23 (75%)
+          changeover: 64.45
+        }
+      },
+
+      // Data 20 Siklus Simulasi TO-BE (jumlah WT_R=57 [2,85], W_P=332 [16,60], W_T=389 [19,45], OK=15/20 [75%])
+      // Format: [WT_R menit, W_P menit]
+      DUMMY_TO_BE_PAIRS: [
+        [2, 16], [3, 15], [2, 17], [3, 16], [4, 18],
+        [3, 15], [2, 16], [3, 17], [3, 19], [2, 15],
+        [3, 16], [3, 15], [2, 18], [4, 18], [3, 16],
+        [2, 15], [3, 17], [4, 17], [3, 17], [3, 19]
+      ],
+
+      // Data 20 Siklus Aktual AS-IS (jumlah WT_R=323 [16,15], W_P=383 [19,15], W_T=706 [35,30], OK=0/20 [0%])
+      DUMMY_AS_IS_PAIRS: [
+        [15, 18], [18, 20], [14, 19], [17, 21], [19, 19],
+        [12, 18], [16, 20], [15, 17], [20, 22], [14, 18],
+        [18, 19], [16, 20], [13, 18], [17, 19], [21, 21],
+        [15, 18], [16, 19], [18, 20], [14, 18], [15, 19]
+      ]
+    };
+
+    /* =======================================================================
+       2. STATE RUNTIME & UTILITAS
+       ======================================================================= */
+    let appState = null;
+    let currentRole = 'operator';
+    let pendingAuthRoleId = null;
+    let currentView = 'operator';
+    let selectedProcess = 'A2';
+    let audioEnabled = true;
+    let audioMutedUntil = 0;
+    let lastBeepAt = 0;
+    let lastKnownWaitingIds = new Set();
+    let audioCtx = null;
+    let benchmarkChartInstance = null;
+    let cycleTrendChartInstance = null;
+    let tickerHandle = null;
+
+    // Escape HTML untuk mencegah XSS
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function pad2(n) {
+      return String(Math.floor(Math.max(0, n))).padStart(2, '0');
+    }
+
+    function formatIdNum(val, decimals = 2) {
+      return Number(val || 0).toLocaleString('id-ID', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      });
+    }
+
+    function formatClock(ms) {
+      if (!ms) return '--:--:--';
+      const d = new Date(ms);
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+    }
+
+    function formatDateId(ms) {
+      if (!ms) return '-';
+      const d = new Date(ms);
+      return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+    }
+
+    function formatElapsedMMSS(ms) {
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${pad2(mins)}:${pad2(secs)}`;
+    }
+
+    function getActiveConfig() {
+      return appState?.settings || buildDefaultSettings();
+    }
+
+    function buildDefaultSettings() {
+      return {
+        slaMinutes: CONFIG.SLA_RESPONSE_MINUTES,
+        c23Minutes: CONFIG.STANDARD_C23_MINUTES,
+        monthlyFrequency: CONFIG.MONTHLY_LC_FREQUENCY,
+        defaultOperator: CONFIG.DEFAULT_OPERATOR_INITIAL,
+        stations: CONFIG.STATIONS.map(s => ({ ...s }))
+      };
+    }
+
+    // Membangun 20 siklus log realistis dari pasangan [WT_R, W_P]
+    function buildSimulatedDataset(mode = 'to_be') {
+      const pairs = mode === 'as_is' ? CONFIG.DUMMY_AS_IS_PAIRS : CONFIG.DUMMY_TO_BE_PAIRS;
+      const stations = (appState?.settings?.stations?.length ? appState.settings.stations : CONFIG.STATIONS);
+      const operators = ['MTE', 'ASP', 'MZF', 'RHD', 'DNA'];
+      const now = new Date();
+      const baseDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 4, 7, 15, 0).getTime();
+
+      const logs = pairs.map(([wtrMin, wpMin], idx) => {
+        const dayOffset = Math.floor(idx / 4) * 86400000;
+        const slotInDay = idx % 4;
+        const shift = slotInDay < 2 ? 'Shift 1' : 'Shift 2';
+        const hourOffset = shift === 'Shift 1' ? slotInDay * 2.5 : (8 + (slotInDay - 2) * 2.5);
+        const callMs = baseDay + dayOffset + Math.round(hourOffset * 3600000);
+        const respMs = callMs + wtrMin * 60000;
+        const doneMs = respMs + wpMin * 60000;
+        const wtMin = wtrMin + wpMin;
+        const station = stations[idx % stations.length];
+        const processType = idx % 3 === 0 ? 'A1' : 'A2';
+        const needsQa = processType === 'A1' || idx % 5 === 0;
+        const batch = CONFIG.SAMPLE_BATCHES[idx % CONFIG.SAMPLE_BATCHES.length].replace(/-\d+$/, `-${pad2(idx + 1)}`);
+        const operator = operators[idx % operators.length];
+        const responder = needsQa ? 'QA-RNY' : 'SPV-HND';
+
+        return {
+          id: `LC-${String(1001 + idx).padStart(4, '0')}`,
+          stationId: station.id,
+          stationName: station.name,
+          operator,
+          shift,
+          batch,
+          processType,
+          needsQa,
+          callTimeMs: callMs,
+          responseTimeMs: respMs,
+          completeTimeMs: doneMs,
+          respondedBy: responder,
+          completedBy: responder,
+          wtrMin: Number(wtrMin.toFixed(2)),
+          wpMin: Number(wpMin.toFixed(2)),
+          wtMin: Number(wtMin.toFixed(2)),
+          source: mode === 'as_is' ? 'AS-IS Aktual' : 'TO-BE Simulasi'
+        };
+      });
+
+      return logs;
+    }
+
+    function createInitialState() {
+      const settings = buildDefaultSettings();
+      const stationStates = {};
+      settings.stations.forEach(s => {
+        stationStates[s.id] = { status: 'IDLE', activeCall: null, lastCompleted: null };
+      });
+      return {
+        version: 1,
+        nextSeq: 1021,
+        lastUpdated: Date.now(),
+        lastActor: 'Sistem (Init TO-BE)',
+        datasetLabel: 'Simulasi TO-BE (20 Siklus)',
+        settings,
+        stationStates,
+        logs: buildSimulatedDataset('to_be')
+      };
+    }
+
+    function ensureStationStatesConsistent() {
+      const settings = getActiveConfig();
+      if (!appState.stationStates) appState.stationStates = {};
+      settings.stations.forEach(s => {
+        if (!appState.stationStates[s.id]) {
+          appState.stationStates[s.id] = { status: 'IDLE', activeCall: null, lastCompleted: null };
+        }
+      });
+    }
+
+    function loadStateFromStorage() {
+      try {
+        const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+        if (!raw) {
+          appState = createInitialState();
+          localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(appState));
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        if (!parsed || !Array.isArray(parsed.logs) || !parsed.settings) {
+          throw new Error('Struktur state tidak valid');
+        }
+        appState = parsed;
+        if (Array.isArray(appState.settings?.stations)) {
+          appState.settings.stations = appState.settings.stations.map(s => (
+            typeof s.area === 'string' && /siebler/i.test(s.area)
+              ? { ...s, area: 'Mesin Produksi' }
+              : s
+          ));
+        }
+        ensureStationStatesConsistent();
+      } catch (err) {
+        console.warn('Reset state karena localStorage tidak terbaca:', err);
+        appState = createInitialState();
+        localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(appState));
+      }
+    }
+
+    function saveState(actorLabel = null) {
+      appState.lastUpdated = Date.now();
+      appState.lastActor = actorLabel || `${CONFIG.ROLES[currentRole].label}`;
+      localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(appState));
+      updateSyncBadge(`Sync ${formatClock(appState.lastUpdated)}`, true);
+    }
+
+    function updateSyncBadge(text, ping = false) {
+      const label = document.getElementById('syncLabel');
+      const dot = document.getElementById('syncDot');
+      if (label) label.textContent = text;
+      if (dot && ping) {
+        dot.classList.remove('sync-dot-active');
+        void dot.offsetWidth;
+        dot.classList.add('sync-dot-active');
+      }
+    }
+
+    function captureWaitingIds() {
+      const ids = new Set();
+      Object.values(appState.stationStates || {}).forEach(st => {
+        if (st.status === 'WAITING' && st.activeCall?.id) {
+          ids.add(st.activeCall.id);
+        }
+      });
+      return ids;
+    }
+
+    /* =======================================================================
+       3. NOTIFIKASI AUDIO (WEB AUDIO API) & TOAST
+       ======================================================================= */
+    function ensureAudioCtx() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function playAndonBeep(type = 'new_call') {
+      if (!audioEnabled) return;
+      if (Date.now() < audioMutedUntil && type === 'sla_alert') return;
+      try {
+        const ctx = ensureAudioCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+
+        const playTone = (freq, start, dur, vol = 0.14, wave = 'sine') => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = wave;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.001, start);
+          gain.gain.exponentialRampToValueAtTime(vol, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(start);
+          osc.stop(start + dur + 0.03);
+        };
+
+        if (type === 'sla_alert') {
+          playTone(980, now, 0.16, 0.18, 'square');
+          playTone(740, now + 0.2, 0.16, 0.18, 'square');
+          playTone(980, now + 0.4, 0.22, 0.18, 'square');
+        } else if (type === 'new_call') {
+          playTone(587.33, now, 0.14, 0.16, 'triangle');
+          playTone(880, now + 0.16, 0.24, 0.16, 'triangle');
+        } else if (type === 'respond') {
+          playTone(523.25, now, 0.12, 0.12, 'sine');
+          playTone(659.25, now + 0.13, 0.16, 0.12, 'sine');
+        } else if (type === 'complete') {
+          playTone(523.25, now, 0.11, 0.12, 'sine');
+          playTone(659.25, now + 0.11, 0.11, 0.12, 'sine');
+          playTone(783.99, now + 0.22, 0.22, 0.13, 'sine');
+        }
+      } catch (e) {
+        console.warn('Web Audio tidak tersedia:', e);
+      }
+    }
+
+    function showToast(title, message, variant = 'info') {
+      const container = document.getElementById('toastContainer');
+      const styles = {
+        success: 'bg-emerald-700 text-white border-emerald-500',
+        warning: 'bg-amber-600 text-white border-amber-400',
+        error: 'bg-red-700 text-white border-red-400',
+        info: 'bg-[#0f2a4a] text-white border-teal-400'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto rounded-xl border-l-4 shadow-xl px-4 py-3 text-xs transition-all duration-300 ${styles[variant] || styles.info}`;
+      el.innerHTML = `<div class="font-extrabold text-sm">${esc(title)}</div><div class="mt-0.5 opacity-95">${esc(message)}</div>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateX(16px)';
+        setTimeout(() => el.remove(), 300);
+      }, 4200);
+    }
+
+    /* =======================================================================
+       4. HAK AKSES (RBAC - KF-01) & NAVIGASI
+       ======================================================================= */
+    function hasPerm(permKey) {
+      return Boolean(CONFIG.ROLES[currentRole]?.perms?.[permKey]);
+    }
+
+    function setRole(roleId, switchView = true) {
+      if (!CONFIG.ROLES[roleId]) return;
+      currentRole = roleId;
+      sessionStorage.setItem(CONFIG.SESSION_ROLE_KEY, roleId);
+      const role = CONFIG.ROLES[roleId];
+
+      document.getElementById('currentRoleBadgeIcon').textContent = role.icon;
+      document.getElementById('currentRoleLabel').textContent = role.label;
+
+      const noticePill = document.getElementById('noticeRolePill');
+      noticePill.className = `px-2.5 py-0.5 rounded-full font-bold text-[11px] ${role.badgeClass}`;
+      noticePill.textContent = `${role.icon} ${role.label}`;
+      document.getElementById('noticePermissionText').textContent = role.desc;
+
+      if (switchView) {
+        setView(role.defaultView);
+      } else {
+        renderAll();
+      }
+      closeRoleModal();
+      showToast('Peran Diubah', `Anda aktif sebagai ${role.label}.`, 'info');
+    }
+
+    function hideRoleAuth() {
+      pendingAuthRoleId = null;
+      const panel = document.getElementById('roleAuthPanel');
+      const input = document.getElementById('rolePasswordInput');
+      const err = document.getElementById('roleAuthError');
+      if (panel) panel.classList.add('hidden');
+      if (input) {
+        input.value = '';
+        input.type = 'password';
+        input.classList.remove('border-red-500');
+      }
+      if (err) err.classList.add('hidden');
+    }
+
+    function promptRoleAuth(roleId) {
+      const target = CONFIG.ROLES[roleId];
+      if (!target) return;
+      if (!target.password || roleId === currentRole) {
+        setRole(roleId, true);
+        return;
+      }
+      pendingAuthRoleId = roleId;
+      document.getElementById('roleAuthTitle').textContent = `Verifikasi Password — ${target.icon} ${target.label}`;
+      document.getElementById('btnSubmitRoleAuth').textContent = `Masuk sebagai ${target.label}`;
+      const input = document.getElementById('rolePasswordInput');
+      input.value = '';
+      input.type = 'password';
+      input.classList.remove('border-red-500');
+      document.getElementById('roleAuthError').classList.add('hidden');
+      document.getElementById('roleAuthPanel').classList.remove('hidden');
+      setTimeout(() => input.focus(), 40);
+    }
+
+    function submitRoleAuth(e) {
+      e.preventDefault();
+      if (!pendingAuthRoleId) return;
+      const target = CONFIG.ROLES[pendingAuthRoleId];
+      const input = document.getElementById('rolePasswordInput');
+      const err = document.getElementById('roleAuthError');
+      if (!target) return;
+
+      if (input.value === target.password) {
+        const chosen = pendingAuthRoleId;
+        hideRoleAuth();
+        setRole(chosen, true);
+      } else {
+        input.classList.add('border-red-500');
+        err.textContent = `Password untuk ${target.label} salah. Silakan coba lagi.`;
+        err.classList.remove('hidden');
+        input.select();
+        showToast('Akses Ditolak', `Password ${target.label} tidak sesuai.`, 'error');
+      }
+    }
+
+    function openRoleModal() {
+      hideRoleAuth();
+      const grid = document.getElementById('roleCardsGrid');
+      grid.innerHTML = Object.values(CONFIG.ROLES).map(r => {
+        const isCurrent = r.id === currentRole;
+        const needsPwd = Boolean(r.password);
+        const caps = [];
+        if (r.perms.call) caps.push('Kirim Call');
+        if (r.perms.respond) caps.push('Respond');
+        if (r.perms.complete) caps.push('Selesaikan LC');
+        if (r.perms.exportCsv) caps.push('Export CSV');
+        if (r.perms.config) caps.push('Konfigurasi & Reset');
+        return `
+          <button type="button" data-select-role="${r.id}"
+                  class="text-left p-4 rounded-xl border-2 transition cursor-pointer ${
+                    isCurrent
+                      ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-teal-500 bg-slate-50/60 dark:bg-slate-800/60'
+                  }">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
+                <span class="text-xl">${r.icon}</span>
+                <span>${esc(r.label)}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${needsPwd ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">🔒 Password</span>' : ''}
+                ${isCurrent ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-600 text-white">AKTIF</span>' : ''}
+              </div>
+            </div>
+            <p class="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">${esc(r.desc)}</p>
+            <div class="mt-2.5 flex flex-wrap gap-1">
+              ${caps.map(c => `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200">${esc(c)}</span>`).join('')}
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('[data-select-role]').forEach(btn => {
+        btn.addEventListener('click', () => promptRoleAuth(btn.dataset.selectRole));
+      });
+      document.getElementById('roleModal').classList.remove('hidden');
+    }
+
+    function closeRoleModal() {
+      hideRoleAuth();
+      document.getElementById('roleModal').classList.add('hidden');
+    }
+
+    function setView(viewName) {
+      currentView = viewName;
+      document.querySelectorAll('.view-section').forEach(sec => {
+        sec.classList.toggle('hidden', sec.id !== `view-${viewName}`);
+      });
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        const active = btn.dataset.view === viewName;
+        btn.className = active
+          ? 'nav-tab shrink-0 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer border bg-white text-[#0f2a4a] border-white shadow-sm'
+          : 'nav-tab shrink-0 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer border bg-slate-800/70 text-slate-100 border-slate-600/80 hover:bg-slate-700';
+        if (btn.id === 'navSettingsBtn') {
+          btn.classList.add('ml-auto');
+        }
+      });
+      renderAll();
+      if (viewName === 'analytics') {
+        setTimeout(renderCharts, 40);
+      }
+    }
+
+    function openSecondTab() {
+      const win = window.open(window.location.href, '_blank');
+      if (!win) {
+        showToast('Pop-up Diblokir', 'Silakan salin alamat file/URL ini lalu buka di tab browser ke-2.', 'warning');
+      }
+    }
+
+    /* =======================================================================
+       5. AKSI BISNIS INTI: CALL, RESPOND, COMPLETE, SET IDLE
+       ======================================================================= */
+    function submitAndonCall() {
+      if (!hasPerm('call')) {
+        showToast('Akses Ditolak', 'Hanya Operator atau Engineering/Admin yang berwenang mengirim Andon Call.', 'error');
+        return;
+      }
+      const stationId = document.getElementById('opStation').value;
+      const operator = (document.getElementById('opInitial').value || '').trim().toUpperCase();
+      const shift = document.getElementById('opShift').value;
+      const batch = (document.getElementById('opBatch').value || '').trim().toUpperCase();
+      const needsQa = document.getElementById('opNeedsQa').checked;
+
+      if (!stationId || !operator || !batch) {
+        showToast('Data Belum Lengkap', 'Mohon isi Pos Mesin, Inisial Operator, dan Nomor Batch terlebih dahulu.', 'warning');
+        return;
+      }
+
+      ensureStationStatesConsistent();
+      const stState = appState.stationStates[stationId];
+      if (stState && (stState.status === 'WAITING' || stState.status === 'ON PROCESS')) {
+        showToast('Panggilan Ganda Dicegah', `Pos ini sudah memiliki panggilan aktif (${stState.activeCall.id}).`, 'error');
+        return;
+      }
+
+      const stationObj = getActiveConfig().stations.find(s => s.id === stationId) || { id: stationId, name: stationId };
+      const nowMs = Date.now();
+      const newId = `LC-${String(appState.nextSeq++).padStart(4, '0')}`;
+
+      stState.status = 'WAITING';
+      stState.activeCall = {
+        id: newId,
+        stationId: stationObj.id,
+        stationName: stationObj.name,
+        operator,
+        shift,
+        batch,
+        processType: selectedProcess,
+        needsQa,
+        callTimeMs: nowMs,
+        responseTimeMs: null,
+        completeTimeMs: null,
+        respondedBy: null,
+        completedBy: null
+      };
+
+      lastKnownWaitingIds.add(newId);
+      saveState(`Operator (${operator})`);
+      playAndonBeep('new_call');
+      showToast('Andon Call Terkirim', `${newId} • ${stationObj.name} (${batch}) masuk antrean WAITING.`, 'error');
+      renderAll();
+    }
+
+    function respondToCall(stationId) {
+      if (!hasPerm('respond')) {
+        showToast('Akses Ditolak', 'Hanya Supervisor, QA, atau Admin yang dapat merespons panggilan.', 'error');
+        return;
+      }
+      const stState = appState.stationStates[stationId];
+      if (!stState || stState.status !== 'WAITING' || !stState.activeCall) return;
+
+      const nowMs = Date.now();
+      const actor = `${CONFIG.ROLES[currentRole].label}`;
+      stState.status = 'ON PROCESS';
+      stState.activeCall.responseTimeMs = nowMs;
+      stState.activeCall.respondedBy = actor;
+      stState.activeCall.wtrMin = Number(((nowMs - stState.activeCall.callTimeMs) / 60000).toFixed(2));
+
+      lastKnownWaitingIds.delete(stState.activeCall.id);
+      saveState(actor);
+      playAndonBeep('respond');
+      showToast('Status: ON PROCESS', `${stState.activeCall.id} direspon (${formatIdNum(stState.activeCall.wtrMin)} mnt). Siapkan Batch Record fisik.`, 'warning');
+      renderAll();
+    }
+
+    function completeCall(stationId) {
+      if (!hasPerm('complete')) {
+        showToast('Akses Ditolak', 'Hanya Supervisor, QA, atau Admin yang dapat menyelesaikan Line Clearance.', 'error');
+        return;
+      }
+      const stState = appState.stationStates[stationId];
+      if (!stState || stState.status !== 'ON PROCESS' || !stState.activeCall) return;
+
+      const nowMs = Date.now();
+      const call = stState.activeCall;
+      const actor = `${CONFIG.ROLES[currentRole].label}`;
+      const wtrMin = Number(((call.responseTimeMs - call.callTimeMs) / 60000).toFixed(2));
+      const wpMin = Number(((nowMs - call.responseTimeMs) / 60000).toFixed(2));
+      const wtMin = Number((wtrMin + wpMin).toFixed(2));
+
+      const completedLog = {
+        ...call,
+        completeTimeMs: nowMs,
+        completedBy: actor,
+        wtrMin,
+        wpMin,
+        wtMin,
+        source: 'Operasional Live'
+      };
+
+      appState.logs.unshift(completedLog);
+      stState.status = 'COMPLETED';
+      stState.lastCompleted = completedLog;
+      stState.activeCall = null;
+
+      saveState(actor);
+      playAndonBeep('complete');
+      const statusTxt = wtMin <= getActiveConfig().c23Minutes ? 'OK (Memenuhi C23)' : 'OVER (> Standar C23)';
+      showToast('Line Clearance Selesai', `${completedLog.id} selesai • W_T = ${formatIdNum(wtMin)} mnt (${statusTxt}).`, 'success');
+      renderAll();
+    }
+
+    function resetStationToIdle(stationId) {
+      if (!hasPerm('setIdle')) {
+        showToast('Akses Ditolak', 'Hanya Supervisor, QA, atau Admin yang dapat mengubah pos kembali ke IDLE.', 'error');
+        return;
+      }
+      const stState = appState.stationStates[stationId];
+      if (!stState || stState.status !== 'COMPLETED') return;
+      stState.status = 'IDLE';
+      stState.activeCall = null;
+      saveState(`${CONFIG.ROLES[currentRole].label}`);
+      renderAll();
+    }
+
+    // Alat demo: majukan Call Time panggilan WAITING sebesar +3.5 menit agar SLA Alert langsung terlihat
+    function demoSimulateSlaBreach() {
+      const waitingEntries = Object.entries(appState.stationStates).filter(([, s]) => s.status === 'WAITING' && s.activeCall);
+      if (!waitingEntries.length) {
+        // Buat 1 panggilan demo otomatis jika belum ada yang WAITING
+        const firstIdle = getActiveConfig().stations.find(s => appState.stationStates[s.id]?.status !== 'WAITING' && appState.stationStates[s.id]?.status !== 'ON PROCESS');
+        if (!firstIdle) {
+          showToast('Semua Pos Aktif', 'Tidak ada pos kosong untuk membuat simulasi SLA.', 'warning');
+          return;
+        }
+        const nowMs = Date.now();
+        const slaMs = (getActiveConfig().slaMinutes + 0.5) * 60000;
+        const newId = `LC-${String(appState.nextSeq++).padStart(4, '0')}`;
+        appState.stationStates[firstIdle.id].status = 'WAITING';
+        appState.stationStates[firstIdle.id].activeCall = {
+          id: newId,
+          stationId: firstIdle.id,
+          stationName: firstIdle.name,
+          operator: getActiveConfig().defaultOperator,
+          shift: 'Shift 1',
+          batch: 'B2611-MTF-99',
+          processType: 'A1',
+          needsQa: true,
+          callTimeMs: nowMs - slaMs,
+          responseTimeMs: null,
+          completeTimeMs: null
+        };
+        saveState('Simulasi Uji SLA');
+        audioMutedUntil = 0;
+        playAndonBeep('sla_alert');
+        showToast('Uji SLA Alert Aktif', `Panggilan demo ${newId} dibuat dengan waktu tunggu > ${getActiveConfig().slaMinutes} menit.`, 'error');
+        renderAll();
+        return;
+      }
+
+      const [stId, st] = waitingEntries[0];
+      const targetBack = (getActiveConfig().slaMinutes + 0.5) * 60000;
+      st.activeCall.callTimeMs = Date.now() - targetBack;
+      saveState('Simulasi Uji SLA');
+      audioMutedUntil = 0;
+      playAndonBeep('sla_alert');
+      showToast('Uji SLA Alert Aktif', `Waktu tunggu ${st.activeCall.stationName} dimajukan agar SLA Alert aktif.`, 'error');
+      renderAll();
+    }
+
+    /* =======================================================================
+       6. KALKULASI KPI & ANALITIK
+       ======================================================================= */
+    function computeMetrics(logs) {
+      const cfg = getActiveConfig();
+      const count = logs.length;
+      if (!count) {
+        return { count: 0, avgWtr: 0, avgWp: 0, avgWt: 0, okCount: 0, overCount: 0, compliancePct: 0 };
+      }
+      let sumWtr = 0, sumWp = 0, sumWt = 0, okCount = 0;
+      logs.forEach(l => {
+        const wtr = Number(l.wtrMin ?? 0);
+        const wp = Number(l.wpMin ?? 0);
+        const wt = Number(l.wtMin ?? (wtr + wp));
+        sumWtr += wtr;
+        sumWp += wp;
+        sumWt += wt;
+        if (wt <= cfg.c23Minutes) okCount++;
+      });
+      return {
+        count,
+        avgWtr: sumWtr / count,
+        avgWp: sumWp / count,
+        avgWt: sumWt / count,
+        okCount,
+        overCount: count - okCount,
+        compliancePct: (okCount / count) * 100
+      };
+    }
+
+    function getFilteredLogs() {
+      const q = (document.getElementById('logSearch')?.value || '').trim().toLowerCase();
+      const fStation = document.getElementById('logFilterStation')?.value || '';
+      const fShift = document.getElementById('logFilterShift')?.value || '';
+      const fStatus = document.getElementById('logFilterStatus')?.value || '';
+      const c23 = getActiveConfig().c23Minutes;
+
+      return (appState.logs || []).filter(l => {
+        if (fStation && l.stationId !== fStation) return false;
+        if (fShift && l.shift !== fShift) return false;
+        const isOk = Number(l.wtMin) <= c23;
+        if (fStatus === 'OK' && !isOk) return false;
+        if (fStatus === 'OVER' && isOk) return false;
+        if (q) {
+          const hay = `${l.id} ${l.stationName} ${l.batch} ${l.operator} ${l.shift}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    /* =======================================================================
+       7. RENDERING ANTARMUKA
+       ======================================================================= */
+    function renderAll() {
+      const cfg = getActiveConfig();
+      document.querySelectorAll('.cfg-sla-text').forEach(el => el.textContent = formatIdNum(cfg.slaMinutes, cfg.slaMinutes % 1 ? 1 : 0));
+      document.querySelectorAll('.cfg-c23-text').forEach(el => el.textContent = formatIdNum(cfg.c23Minutes, 0));
+
+      populateStationAndShiftSelects();
+      renderOperatorView();
+      renderDashboardView();
+      renderAnalyticsView();
+      renderSettingsView();
+      updateLiveTimersAndSla();
+    }
+
+    function populateStationAndShiftSelects() {
+      const cfg = getActiveConfig();
+      const opStation = document.getElementById('opStation');
+      const prevOpSt = opStation.value;
+      opStation.innerHTML = cfg.stations.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+      if (cfg.stations.some(s => s.id === prevOpSt)) opStation.value = prevOpSt;
+
+      const opShift = document.getElementById('opShift');
+      const prevShift = opShift.value;
+      opShift.innerHTML = CONFIG.SHIFTS.map(sh => `<option value="${esc(sh.id)}">${esc(sh.label)}</option>`).join('');
+      if (CONFIG.SHIFTS.some(sh => sh.id === prevShift)) opShift.value = prevShift;
+
+      const fSt = document.getElementById('logFilterStation');
+      const prevFSt = fSt.value;
+      fSt.innerHTML = '<option value="">Semua Pos</option>' + cfg.stations.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+      fSt.value = prevFSt;
+
+      const fSh = document.getElementById('logFilterShift');
+      const prevFSh = fSh.value;
+      fSh.innerHTML = '<option value="">Semua Shift</option>' + CONFIG.SHIFTS.map(sh => `<option value="${esc(sh.id)}">${esc(sh.id)}</option>`).join('');
+      fSh.value = prevFSh;
+    }
+
+    function renderOperatorView() {
+      const cfg = getActiveConfig();
+      const stationId = document.getElementById('opStation').value || cfg.stations[0]?.id;
+      const stationObj = cfg.stations.find(s => s.id === stationId) || cfg.stations[0];
+      const stState = appState.stationStates[stationId] || { status: 'IDLE' };
+      const call = stState.activeCall || stState.lastCompleted;
+
+      // Toggle read-only notice
+      document.getElementById('opReadOnlyAlert').classList.toggle('hidden', hasPerm('call'));
+
+      // Update style tombol jenis proses
+      document.querySelectorAll('.process-btn').forEach(btn => {
+        const active = btn.dataset.process === selectedProcess;
+        btn.className = active
+          ? 'process-btn p-3.5 rounded-xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-3 border-teal-600 bg-teal-50 dark:bg-teal-950/60 text-teal-950 dark:text-teal-100 shadow-sm'
+          : 'process-btn p-3.5 rounded-xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-3 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-400';
+      });
+
+      // Double-call prevention & permission gating
+      const isLocked = stState.status === 'WAITING' || stState.status === 'ON PROCESS';
+      const btnCall = document.getElementById('btnOneTapCall');
+      const dupGuard = document.getElementById('opDuplicateGuard');
+      btnCall.disabled = isLocked || !hasPerm('call');
+
+      if (isLocked && stState.activeCall) {
+        dupGuard.classList.remove('hidden');
+        document.getElementById('opDuplicateMsg').textContent =
+          `Pos ${stationObj.name} saat ini berstatus ${stState.status} (${stState.activeCall.id} • Batch ${stState.activeCall.batch}). Panggilan baru dikunci hingga selesai.`;
+        document.getElementById('btnCallTitle').innerHTML = `<span>🔒</span><span>PANGGILAN AKTIF (${stState.status})</span>`;
+        document.getElementById('btnCallSubtitle').textContent = `Menunggu proses selesai untuk ${stState.activeCall.id}`;
+      } else {
+        dupGuard.classList.add('hidden');
+        document.getElementById('btnCallTitle').innerHTML = `<span>🔔</span><span>ONE-TAP ANDON CALL</span>`;
+        document.getElementById('btnCallSubtitle').innerHTML = hasPerm('call')
+          ? 'Tekan untuk memanggil Supervisor / QA &amp; catat Call Time (T<sub>C</sub>) otomatis'
+          : 'Terkunci — Ganti peran ke Operator untuk mengirim panggilan';
+      }
+
+      // Header kartu status pos terpilih
+      document.getElementById('opStatusStationName').textContent = stationObj?.name || '-';
+      document.getElementById('opStatusBadge').textContent = stState.status;
+
+      const hdr = document.getElementById('opStatusHeader');
+      const card = document.getElementById('opLiveStatusCard');
+      hdr.className = 'px-5 py-3.5 text-white flex items-center justify-between gap-2 transition-colors ';
+      card.classList.remove('sla-breach-card');
+      if (stState.status === 'WAITING') {
+        hdr.className += 'bg-red-600';
+      } else if (stState.status === 'ON PROCESS') {
+        hdr.className += 'bg-amber-600';
+      } else if (stState.status === 'COMPLETED') {
+        hdr.className += 'bg-emerald-600';
+      } else {
+        hdr.className += 'bg-slate-600';
+      }
+
+      // Meta aktif
+      if (call) {
+        document.getElementById('opMetaBatch').textContent = `${call.id} / ${call.batch}`;
+        document.getElementById('opMetaProcess').textContent = `${CONFIG.PROCESS_TYPES[call.processType]?.label || call.processType}${call.needsQa ? ' • Perlu Cek QA' : ''}`;
+        document.getElementById('opMetaOperator').textContent = `${call.operator} / ${call.shift}`;
+        document.getElementById('opMetaTc').textContent = formatClock(call.callTimeMs);
+        document.getElementById('opMetaTr').textContent = formatClock(call.responseTimeMs);
+        document.getElementById('opMetaTs').textContent = formatClock(call.completeTimeMs);
+      } else {
+        document.getElementById('opMetaBatch').textContent = '—';
+        document.getElementById('opMetaProcess').textContent = '—';
+        document.getElementById('opMetaOperator').textContent = '—';
+        document.getElementById('opMetaTc').textContent = '--:--:--';
+        document.getElementById('opMetaTr').textContent = '--:--:--';
+        document.getElementById('opMetaTs').textContent = '--:--:--';
+      }
+
+      // Mini list semua pos
+      const mini = document.getElementById('opMiniStationList');
+      mini.innerHTML = cfg.stations.map(s => {
+        const ss = appState.stationStates[s.id] || { status: 'IDLE' };
+        const colorDot =
+          ss.status === 'WAITING' ? 'bg-red-600 status-dot-pulse' :
+          ss.status === 'ON PROCESS' ? 'bg-amber-500' :
+          ss.status === 'COMPLETED' ? 'bg-emerald-600' : 'bg-slate-400';
+        const selected = s.id === stationId;
+        return `
+          <button type="button" data-pick-station="${esc(s.id)}"
+                  class="text-left p-2.5 rounded-xl border-2 transition cursor-pointer ${
+                    selected
+                      ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:border-slate-400'
+                  }">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-extrabold truncate text-slate-900 dark:text-white">${esc(s.name)}</span>
+              <span class="w-2.5 h-2.5 rounded-full shrink-0 ${colorDot}"></span>
+            </div>
+            <div class="text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 mt-0.5">${ss.status}</div>
+          </button>
+        `;
+      }).join('');
+
+      mini.querySelectorAll('[data-pick-station]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.getElementById('opStation').value = btn.dataset.pickStation;
+          renderOperatorView();
+          updateLiveTimersAndSla();
+        });
+      });
+    }
+
+    function renderDashboardView() {
+      const cfg = getActiveConfig();
+      const metrics = computeMetrics(appState.logs || []);
+      const waitingList = [];
+      const processList = [];
+
+      cfg.stations.forEach(s => {
+        const ss = appState.stationStates[s.id] || { status: 'IDLE' };
+        if (ss.status === 'WAITING' && ss.activeCall) waitingList.push({ station: s, state: ss });
+        if (ss.status === 'ON PROCESS' && ss.activeCall) processList.push({ station: s, state: ss });
+      });
+
+      const activeTotal = waitingList.length + processList.length;
+      document.getElementById('navActiveBadge').textContent = activeTotal;
+      document.getElementById('navActiveBadge').className = activeTotal > 0
+        ? 'text-[10px] px-1.5 py-0.5 rounded-full bg-red-600 text-white font-mono font-bold tabular-nums'
+        : 'text-[10px] px-1.5 py-0.5 rounded-full bg-slate-500/40 font-mono tabular-nums';
+
+      // Update KPI Cards
+      document.getElementById('kpiActiveCalls').textContent = activeTotal;
+      document.getElementById('kpiActiveBreakdown').textContent = `${waitingList.length} Waiting • ${processList.length} On Process`;
+      document.getElementById('kpiActiveDot').className = waitingList.length > 0
+        ? 'w-2.5 h-2.5 rounded-full bg-red-600 status-dot-pulse'
+        : processList.length > 0 ? 'w-2.5 h-2.5 rounded-full bg-amber-500' : 'w-2.5 h-2.5 rounded-full bg-emerald-500';
+
+      document.getElementById('kpiAvgWtr').textContent = formatIdNum(metrics.avgWtr);
+      const wtrOk = metrics.count === 0 || metrics.avgWtr <= cfg.slaMinutes;
+      document.getElementById('kpiWtrSub').textContent = wtrOk
+        ? `Memenuhi SLA (≤ ${formatIdNum(cfg.slaMinutes, 0)} mnt)`
+        : `Melebihi SLA (+${formatIdNum(metrics.avgWtr - cfg.slaMinutes)} mnt)`;
+      document.getElementById('kpiWtrSub').className = `text-[11px] sm:text-xs font-bold mt-1 ${wtrOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`;
+
+      document.getElementById('kpiAvgWt').textContent = formatIdNum(metrics.avgWt);
+      const wtOk = metrics.count === 0 || metrics.avgWt <= cfg.c23Minutes;
+      document.getElementById('kpiWtSub').textContent = wtOk
+        ? `Di bawah C23 (${formatIdNum(cfg.c23Minutes - metrics.avgWt)} mnt margin)`
+        : `Melebihi C23 (+${formatIdNum(metrics.avgWt - cfg.c23Minutes)} mnt)`;
+      document.getElementById('kpiWtSub').className = `text-[11px] sm:text-xs font-bold mt-1 ${wtOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`;
+
+      document.getElementById('kpiCompliance').textContent = formatIdNum(metrics.compliancePct, 1);
+      document.getElementById('kpiComplianceSub').textContent = `${metrics.okCount} dari ${metrics.count} siklus memenuhi (≤ ${cfg.c23Minutes} mnt)`;
+
+      // Render Kartu Status per Pos
+      const grid = document.getElementById('stationCardsGrid');
+      const canRespond = hasPerm('respond');
+      const canComplete = hasPerm('complete');
+      const canIdle = hasPerm('setIdle');
+
+      grid.innerHTML = cfg.stations.map(s => {
+        const ss = appState.stationStates[s.id] || { status: 'IDLE' };
+        const call = ss.activeCall || (ss.status === 'COMPLETED' ? ss.lastCompleted : null);
+
+        let barColor = 'bg-slate-600';
+        let cardBorder = 'border-slate-300 dark:border-slate-700';
+        let surfaceTint = 'bg-white dark:bg-slate-900';
+        let badgeTxt = 'IDLE / SIAP';
+
+        if (ss.status === 'WAITING') {
+          barColor = 'bg-red-600';
+          cardBorder = 'border-red-500';
+          surfaceTint = 'bg-red-50/40 dark:bg-red-950/20';
+          badgeTxt = 'WAITING';
+        } else if (ss.status === 'ON PROCESS') {
+          barColor = 'bg-amber-500 text-amber-950';
+          cardBorder = 'border-amber-500';
+          surfaceTint = 'bg-amber-50/40 dark:bg-amber-950/20';
+          badgeTxt = 'ON PROCESS';
+        } else if (ss.status === 'COMPLETED') {
+          barColor = 'bg-emerald-600';
+          cardBorder = 'border-emerald-500';
+          surfaceTint = 'bg-emerald-50/40 dark:bg-emerald-950/20';
+          badgeTxt = 'COMPLETED';
+        }
+
+        let actionHtml = '';
+        if (ss.status === 'WAITING') {
+          actionHtml = canRespond
+            ? `<button type="button" data-action="respond" data-station="${esc(s.id)}"
+                       class="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-amber-950 font-extrabold text-xs sm:text-sm uppercase tracking-wide shadow-sm cursor-pointer transition">
+                 ▶ RESPOND SEKARANG
+               </button>`
+            : `<div class="text-center text-[11px] font-bold text-slate-500 dark:text-slate-400 py-2 rounded-xl bg-slate-100 dark:bg-slate-800">Menunggu Supervisor / QA</div>`;
+        } else if (ss.status === 'ON PROCESS') {
+          actionHtml = canComplete
+            ? `<button type="button" data-action="complete" data-station="${esc(s.id)}"
+                       class="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm uppercase tracking-wide shadow-sm cursor-pointer transition">
+                 ✓ SELESAI / COMPLETE
+               </button>`
+            : `<div class="text-center text-[11px] font-bold text-slate-500 dark:text-slate-400 py-2 rounded-xl bg-slate-100 dark:bg-slate-800">Sedang Diperiksa Supervisor / QA</div>`;
+        } else if (ss.status === 'COMPLETED' && call) {
+          const isOk = Number(call.wtMin) <= cfg.c23Minutes;
+          actionHtml = `
+            <div class="flex items-center justify-between gap-2 text-[11px] font-bold">
+              <span class="px-2 py-1 rounded-lg ${isOk ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200' : 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200'}">
+                W<sub>T</sub>: ${formatIdNum(call.wtMin)} mnt (${isOk ? 'OK' : 'OVER'})
+              </span>
+              ${canIdle ? `<button type="button" data-action="idle" data-station="${esc(s.id)}" class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Set IDLE</button>` : ''}
+            </div>
+          `;
+        } else {
+          actionHtml = `<div class="text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400 py-2 rounded-xl bg-slate-100 dark:bg-slate-800">Tidak ada panggilan aktif</div>`;
+        }
+
+        return `
+          <article id="st-card-${esc(s.id)}" class="rounded-2xl border-2 ${cardBorder} ${surfaceTint} shadow-sm overflow-hidden flex flex-col transition-all">
+            <div class="${barColor} ${ss.status === 'ON PROCESS' ? 'text-amber-950' : 'text-white'} px-4 py-3 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <h4 class="font-extrabold text-base truncate">${esc(s.name)}</h4>
+                <p class="text-[11px] opacity-85 truncate">${esc(s.area || cfg.stations[0]?.area || '')}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-black/20 font-mono text-[11px] font-black tracking-wide shrink-0">${badgeTxt}</span>
+            </div>
+
+            <div class="p-4 flex-1 flex flex-col justify-between gap-3.5">
+              <div>
+                <div class="flex items-end justify-between gap-2">
+                  <div>
+                    <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400" data-timer-caption="${esc(s.id)}">
+                      ${ss.status === 'WAITING' ? 'Elapsed Waiting' : ss.status === 'ON PROCESS' ? 'Total Elapsed' : ss.status === 'COMPLETED' ? 'Total Waktu' : 'Siaga'}
+                    </div>
+                    <div class="font-mono text-4xl font-extrabold tabular-nums text-slate-900 dark:text-white wallboard-timer" data-station-timer="${esc(s.id)}">
+                      ${ss.status === 'COMPLETED' && call ? `${formatIdNum(call.wtMin, 1)}m` : '00:00'}
+                    </div>
+                  </div>
+                  <div class="text-right" data-sla-tag="${esc(s.id)}"></div>
+                </div>
+
+                <div class="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                  ${call ? `
+                    <div class="flex justify-between gap-2">
+                      <span class="text-slate-500 dark:text-slate-400 font-semibold">Batch / ID</span>
+                      <span class="font-mono font-bold text-slate-900 dark:text-white truncate">${esc(call.batch)}</span>
+                    </div>
+                    <div class="flex justify-between gap-2">
+                      <span class="text-slate-500 dark:text-slate-400 font-semibold">Proses / Op</span>
+                      <span class="font-bold text-slate-800 dark:text-slate-100">${esc(call.processType)} &bull; ${esc(call.operator)}</span>
+                    </div>
+                    <div class="flex justify-between gap-2 items-center">
+                      <span class="text-slate-500 dark:text-slate-400 font-semibold">T<sub>C</sub> / Disposisi</span>
+                      <span class="font-mono font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                        ${formatClock(call.callTimeMs)}
+                        ${call.needsQa ? '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/70 dark:text-indigo-200 font-sans text-[10px] font-extrabold">QA</span>' : ''}
+                      </span>
+                    </div>
+                  ` : `
+                    <div class="text-slate-400 dark:text-slate-500 italic py-3 text-center">Menunggu panggilan dari Operator...</div>
+                  `}
+                </div>
+              </div>
+              <div>${actionHtml}</div>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('[data-action]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const stId = btn.dataset.station;
+          const act = btn.dataset.action;
+          if (act === 'respond') respondToCall(stId);
+          else if (act === 'complete') completeCall(stId);
+          else if (act === 'idle') resetStationToIdle(stId);
+        });
+      });
+
+      // Render FIFO Queue Table (urut paling awal di atas!)
+      const activeQueue = [...waitingList, ...processList]
+        .sort((a, b) => a.state.activeCall.callTimeMs - b.state.activeCall.callTimeMs);
+
+      document.getElementById('fifoCountPill').textContent = `${activeQueue.length} Antrean Aktif`;
+      const tbody = document.getElementById('fifoTableBody');
+
+      if (!activeQueue.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="9" class="px-4 py-10 text-center text-slate-500 dark:text-slate-400 text-sm font-semibold">
+              ✅ Tidak ada antrean aktif saat ini. Semua pos berada dalam kondisi siap / selesai.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = activeQueue.map((item, idx) => {
+        const c = item.state.activeCall;
+        const isWaiting = item.state.status === 'WAITING';
+        return `
+          <tr data-fifo-row="${esc(item.station.id)}" class="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition">
+            <td class="px-4 py-3 text-center">
+              <span class="inline-flex items-center justify-center w-7 h-7 rounded-full font-mono font-black text-xs ${idx === 0 ? 'bg-[#0f2a4a] text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'}">
+                #${idx + 1}
+              </span>
+            </td>
+            <td class="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">${esc(c.id)}</td>
+            <td class="px-4 py-3 font-bold text-slate-900 dark:text-white">${esc(c.stationName)}</td>
+            <td class="px-4 py-3">
+              <div class="font-mono font-bold text-slate-900 dark:text-white">${esc(c.batch)}</div>
+              <div class="text-[11px] flex items-center gap-1.5 mt-0.5">
+                <span class="font-semibold text-slate-600 dark:text-slate-300">${esc(CONFIG.PROCESS_TYPES[c.processType]?.label || c.processType)}</span>
+                ${c.needsQa ? '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/70 dark:text-indigo-200 font-bold text-[10px]">Perlu QA</span>' : ''}
+              </div>
+            </td>
+            <td class="px-4 py-3">
+              <div class="font-bold">${esc(c.operator)}</div>
+              <div class="text-[11px] text-slate-500">${esc(c.shift)}</div>
+            </td>
+            <td class="px-4 py-3 font-mono font-semibold tabular-nums">${formatClock(c.callTimeMs)}</td>
+            <td class="px-4 py-3 font-mono font-extrabold text-base tabular-nums" data-fifo-timer="${esc(item.station.id)}">00:00</td>
+            <td class="px-4 py-3" data-fifo-badge="${esc(item.station.id)}">
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold ${isWaiting ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}">
+                ${item.state.status}
+              </span>
+            </td>
+            <td class="px-4 py-3 text-right">
+              ${isWaiting
+                ? (canRespond
+                  ? `<button type="button" data-fifo-act="respond" data-station="${esc(item.station.id)}"
+                             class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-amber-950 font-extrabold text-xs cursor-pointer">
+                       RESPOND SEKARANG
+                     </button>`
+                  : `<span class="text-[11px] text-slate-400 font-semibold">Khusus SPV/QA</span>`)
+                : (canComplete
+                  ? `<button type="button" data-fifo-act="complete" data-station="${esc(item.station.id)}"
+                             class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs cursor-pointer">
+                       SELESAI
+                     </button>`
+                  : `<span class="text-[11px] text-slate-400 font-semibold">Khusus SPV/QA</span>`)
+              }
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('[data-fifo-act]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.fifoAct === 'respond') respondToCall(btn.dataset.station);
+          else completeCall(btn.dataset.station);
+        });
+      });
+    }
+
+    function renderAnalyticsView() {
+      const cfg = getActiveConfig();
+      const allLogs = appState.logs || [];
+      const liveM = computeMetrics(allLogs);
+      const asIs = CONFIG.BENCHMARK.asIs;
+      const toBe = CONFIG.BENCHMARK.toBe;
+
+      // Hak akses tombol reset / load data simulasi
+      const canManage = hasPerm('manageData');
+      const canExport = hasPerm('exportCsv');
+      document.getElementById('btnResetLogs').disabled = !canManage;
+      document.getElementById('btnResetLogs').classList.toggle('opacity-50', !canManage);
+      document.getElementById('btnExportCsv').disabled = !canExport;
+      document.getElementById('btnExportCsv').classList.toggle('opacity-50', !canExport);
+
+      // Proyeksi penghematan jam-mesin bulanan
+      const savedMinPerCycle = Math.max(0, asIs.wt - (liveM.count ? liveM.avgWt : toBe.wt));
+      const savedHoursMonth = (savedMinPerCycle * cfg.monthlyFrequency) / 60;
+      document.getElementById('projSavingBadge').textContent =
+        `Proyeksi (${cfg.monthlyFrequency} siklus/bln): ${formatIdNum(savedHoursMonth)} jam-mesin / bulan`;
+
+      // Tabel Ringkasan Benchmark (Tabel 4.9)
+      const pctChange = (base, curr) => {
+        if (!base) return '-';
+        const d = ((curr - base) / base) * 100;
+        const sign = d > 0 ? '+' : '';
+        return `${sign}${formatIdNum(d, 2)}%`;
+      };
+
+      document.getElementById('benchmarkSummaryBody').innerHTML = `
+        <tr>
+          <td class="px-4 py-2.5 font-bold">Rata-rata Response Time (WT<sub>R</sub>)</td>
+          <td class="px-4 py-2.5 text-right font-mono">${formatIdNum(asIs.wtr)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono text-teal-700 dark:text-teal-300 font-bold">${formatIdNum(toBe.wtr)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono font-extrabold">${formatIdNum(liveM.avgWtr)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono text-slate-500">&le; ${formatIdNum(cfg.slaMinutes)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono font-bold ${liveM.avgWtr <= asIs.wtr ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'}">${liveM.count ? pctChange(asIs.wtr, liveM.avgWtr) : '-'}</td>
+        </tr>
+        <tr>
+          <td class="px-4 py-2.5 font-bold">Rata-rata Service Time (W<sub>P</sub>)</td>
+          <td class="px-4 py-2.5 text-right font-mono">${formatIdNum(asIs.wp)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono text-teal-700 dark:text-teal-300 font-bold">${formatIdNum(toBe.wp)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono font-extrabold">${formatIdNum(liveM.avgWp)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono text-slate-500">&mdash;</td>
+          <td class="px-4 py-2.5 text-right font-mono font-bold ${liveM.avgWp <= asIs.wp ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'}">${liveM.count ? pctChange(asIs.wp, liveM.avgWp) : '-'}</td>
+        </tr>
+        <tr class="bg-slate-50/70 dark:bg-slate-800/40">
+          <td class="px-4 py-2.5 font-extrabold">Rata-rata Total Time (W<sub>T</sub>)</td>
+          <td class="px-4 py-2.5 text-right font-mono font-bold text-red-700 dark:text-red-400">${formatIdNum(asIs.wt)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono text-teal-700 dark:text-teal-300 font-bold">${formatIdNum(toBe.wt)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono font-extrabold">${formatIdNum(liveM.avgWt)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono font-bold text-teal-700 dark:text-teal-300">&le; ${formatIdNum(cfg.c23Minutes)} mnt</td>
+          <td class="px-4 py-2.5 text-right font-mono font-bold ${liveM.avgWt <= asIs.wt ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600'}">${liveM.count ? pctChange(asIs.wt, liveM.avgWt) : '-'}</td>
+        </tr>
+        <tr>
+          <td class="px-4 py-2.5 font-bold">Kepatuhan Standar C23</td>
+          <td class="px-4 py-2.5 text-right font-mono text-red-700 dark:text-red-400">0,0% (0/20)</td>
+          <td class="px-4 py-2.5 text-right font-mono text-teal-700 dark:text-teal-300 font-bold">75,0% (15/20)</td>
+          <td class="px-4 py-2.5 text-right font-mono font-extrabold">${formatIdNum(liveM.compliancePct, 1)}% (${liveM.okCount}/${liveM.count})</td>
+          <td class="px-4 py-2.5 text-right font-mono text-slate-500">100%</td>
+          <td class="px-4 py-2.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">+${formatIdNum(liveM.compliancePct, 1)} poin %</td>
+        </tr>
+      `;
+
+      // Audit Trail Table
+      const filtered = getFilteredLogs();
+      document.getElementById('auditMetaCount').textContent =
+        `Menampilkan ${filtered.length} dari ${allLogs.length} transaksi • Dataset aktif: ${appState.datasetLabel || 'Custom'}`;
+
+      const tbody = document.getElementById('auditTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="15" class="px-4 py-8 text-center font-sans text-slate-500 font-semibold">Tidak ada log transaksi yang cocok dengan filter.</td></tr>`;
+      } else {
+        tbody.innerHTML = filtered.map(l => {
+          const isOk = Number(l.wtMin) <= cfg.c23Minutes;
+          return `
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition">
+              <td class="px-3.5 py-2.5 font-bold text-slate-900 dark:text-white whitespace-nowrap">${esc(l.id)}</td>
+              <td class="px-3.5 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatDateId(l.callTimeMs)}</td>
+              <td class="px-3.5 py-2.5 font-sans font-bold text-slate-900 dark:text-white whitespace-nowrap">${esc(l.stationName)}</td>
+              <td class="px-3.5 py-2.5 font-sans text-slate-600 dark:text-slate-300 whitespace-nowrap">${esc(l.shift)}</td>
+              <td class="px-3.5 py-2.5 font-bold">${esc(l.operator)}</td>
+              <td class="px-3.5 py-2.5 whitespace-nowrap">${esc(l.batch)}</td>
+              <td class="px-3.5 py-2.5 font-sans font-bold">${esc(l.processType)}</td>
+              <td class="px-3.5 py-2.5 text-center">${l.needsQa ? '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200 font-sans text-[10px] font-bold">YA</span>' : '<span class="text-slate-400">-</span>'}</td>
+              <td class="px-3.5 py-2.5 text-right tabular-nums">${formatClock(l.callTimeMs)}</td>
+              <td class="px-3.5 py-2.5 text-right tabular-nums">${formatClock(l.responseTimeMs)}</td>
+              <td class="px-3.5 py-2.5 text-right tabular-nums">${formatClock(l.completeTimeMs)}</td>
+              <td class="px-3.5 py-2.5 text-right tabular-nums font-semibold ${Number(l.wtrMin) > cfg.slaMinutes ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}">${formatIdNum(l.wtrMin)}</td>
+              <td class="px-3.5 py-2.5 text-right tabular-nums">${formatIdNum(l.wpMin)}</td>
+              <td class="px-3.5 py-2.5 text-right tabular-nums font-extrabold ${isOk ? 'text-slate-900 dark:text-white' : 'text-red-700 dark:text-red-400'}">${formatIdNum(l.wtMin)}</td>
+              <td class="px-3.5 py-2.5 text-center">
+                <span class="inline-block px-2.5 py-0.5 rounded-full font-sans text-[11px] font-extrabold ${
+                  isOk ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                       : 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200'
+                }">${isOk ? 'OK' : 'OVER'}</span>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      if (currentView === 'analytics') {
+        renderCharts();
+      }
+    }
+
+    function renderOfflineFallbackCharts(isDark, textColor, gridColor, cfg, liveM) {
+      const c1 = document.getElementById('benchmarkChart');
+      if (c1) {
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(320, c1.parentElement?.clientWidth || 560);
+        const h = Math.max(260, c1.parentElement?.clientHeight || 300);
+        c1.width = w * dpr; c1.height = h * dpr;
+        c1.style.width = `${w}px`; c1.style.height = `${h}px`;
+        const ctx = c1.getContext('2d');
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        const pad = { l: 46, r: 18, t: 22, b: 54 };
+        const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+        const maxV = Math.max(40, Math.ceil(Math.max(CONFIG.BENCHMARK.asIs.wt, liveM.avgWt, cfg.c23Minutes) / 5) * 5);
+
+        ctx.strokeStyle = gridColor; ctx.lineWidth = 1; ctx.fillStyle = textColor;
+        ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right';
+        for (let i = 0; i <= 4; i++) {
+          const val = (maxV / 4) * i, y = pad.t + ph - (val / maxV) * ph;
+          ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+          ctx.fillText(Math.round(val), pad.l - 8, y + 4);
+        }
+
+        const groups = ['Response (WTR)', 'Service (WP)', 'Total (WT)'];
+        const vals = [
+          [CONFIG.BENCHMARK.asIs.wtr, CONFIG.BENCHMARK.toBe.wtr, liveM.avgWtr],
+          [CONFIG.BENCHMARK.asIs.wp, CONFIG.BENCHMARK.toBe.wp, liveM.avgWp],
+          [CONFIG.BENCHMARK.asIs.wt, CONFIG.BENCHMARK.toBe.wt, liveM.avgWt]
+        ];
+        const colors = ['#dc2626', '#0d9488', isDark ? '#38bdf8' : '#0f2a4a'];
+        const gw = pw / 3, bw = Math.min(34, (gw - 28) / 3);
+        groups.forEach((lbl, gi) => {
+          const cx = pad.l + gi * gw + gw / 2;
+          vals[gi].forEach((v, bi) => {
+            const x = cx + (bi - 1.5) * (bw + 4) + 2;
+            const bh = (v / maxV) * ph;
+            ctx.fillStyle = colors[bi];
+            ctx.fillRect(x, pad.t + ph - bh, bw, bh);
+          });
+          ctx.fillStyle = textColor; ctx.textAlign = 'center';
+          ctx.fillText(lbl, cx, pad.t + ph + 18);
+        });
+
+        const yC23 = pad.t + ph - (cfg.c23Minutes / maxV) * ph;
+        ctx.save(); ctx.setLineDash([7, 5]); ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(pad.l, yC23); ctx.lineTo(w - pad.r, yC23); ctx.stroke(); ctx.restore();
+        ctx.fillStyle = '#d97706'; ctx.textAlign = 'right'; ctx.fillText(`C23: ${cfg.c23Minutes} mnt`, w - pad.r - 4, yC23 - 6);
+
+        ctx.textAlign = 'center'; ctx.font = '11px sans-serif';
+        const legends = [['AS-IS', '#dc2626'], ['TO-BE', '#0d9488'], ['Log Live', colors[2]], ['Standar C23', '#f59e0b']];
+        legends.forEach(([txt, col], idx) => {
+          const lx = pad.l + (pw / 4) * idx + (pw / 8);
+          ctx.fillStyle = col; ctx.fillRect(lx - 32, h - 16, 10, 10);
+          ctx.fillStyle = textColor; ctx.textAlign = 'left'; ctx.fillText(txt, lx - 18, h - 7);
+        });
+      }
+
+      const c2 = document.getElementById('cycleTrendChart');
+      if (c2) {
+        const orderedLogs = [...(appState.logs || [])].slice(0, 20).reverse();
+        const countEl = document.getElementById('chartTrendCount');
+        if (countEl) countEl.textContent = `${orderedLogs.length} siklus`;
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(280, c2.parentElement?.clientWidth || 400);
+        const h = Math.max(260, c2.parentElement?.clientHeight || 300);
+        c2.width = w * dpr; c2.height = h * dpr;
+        c2.style.width = `${w}px`; c2.style.height = `${h}px`;
+        const ctx = c2.getContext('2d');
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        const pad = { l: 42, r: 14, t: 22, b: 32 };
+        const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+        const maxV = Math.max(25, Math.ceil(Math.max(...orderedLogs.map(l => Number(l.wtMin)), cfg.c23Minutes) / 5) * 5);
+
+        ctx.strokeStyle = gridColor; ctx.fillStyle = textColor; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right';
+        for (let i = 0; i <= 4; i++) {
+          const val = (maxV / 4) * i, y = pad.t + ph - (val / maxV) * ph;
+          ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+          ctx.fillText(Math.round(val), pad.l - 6, y + 4);
+        }
+        const step = pw / Math.max(1, orderedLogs.length), bw = Math.max(4, step - 4);
+        orderedLogs.forEach((l, i) => {
+          const bh = (Number(l.wtMin) / maxV) * ph;
+          ctx.fillStyle = Number(l.wtMin) <= cfg.c23Minutes ? '#059669' : '#dc2626';
+          ctx.fillRect(pad.l + i * step + 2, pad.t + ph - bh, bw, bh);
+        });
+        const yC23 = pad.t + ph - (cfg.c23Minutes / maxV) * ph;
+        ctx.save(); ctx.setLineDash([6, 4]); ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(pad.l, yC23); ctx.lineTo(w - pad.r, yC23); ctx.stroke(); ctx.restore();
+      }
+    }
+
+    function renderCharts() {
+      const isDark = document.documentElement.classList.contains('dark');
+      const textColor = isDark ? '#cbd5e1' : '#334155';
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(100, 116, 139, 0.18)';
+      const cfg = getActiveConfig();
+      const liveM = computeMetrics(appState.logs || []);
+      if (typeof Chart === 'undefined') {
+        renderOfflineFallbackCharts(isDark, textColor, gridColor, cfg, liveM);
+        return;
+      }
+
+      // 1) Grafik Batang Perbandingan Benchmark
+      const ctx1 = document.getElementById('benchmarkChart')?.getContext('2d');
+      if (ctx1) {
+        if (benchmarkChartInstance) benchmarkChartInstance.destroy();
+        benchmarkChartInstance = new Chart(ctx1, {
+          type: 'bar',
+          data: {
+            labels: ['Response Time (WTR)', 'Service Time (WP)', 'Total Time (WT)'],
+            datasets: [
+              {
+                label: 'AS-IS Aktual (35,30 mnt)',
+                data: [CONFIG.BENCHMARK.asIs.wtr, CONFIG.BENCHMARK.asIs.wp, CONFIG.BENCHMARK.asIs.wt],
+                backgroundColor: '#dc2626',
+                borderRadius: 6
+              },
+              {
+                label: 'TO-BE Simulasi (19,45 mnt)',
+                data: [CONFIG.BENCHMARK.toBe.wtr, CONFIG.BENCHMARK.toBe.wp, CONFIG.BENCHMARK.toBe.wt],
+                backgroundColor: '#0d9488',
+                borderRadius: 6
+              },
+              {
+                label: 'Log Saat Ini (Live)',
+                data: [Number(liveM.avgWtr.toFixed(2)), Number(liveM.avgWp.toFixed(2)), Number(liveM.avgWt.toFixed(2))],
+                backgroundColor: isDark ? '#38bdf8' : '#0f2a4a',
+                borderRadius: 6
+              },
+              {
+                label: `Standar C23 (${cfg.c23Minutes} mnt)`,
+                data: [cfg.c23Minutes, cfg.c23Minutes, cfg.c23Minutes],
+                type: 'line',
+                borderColor: '#f59e0b',
+                backgroundColor: '#f59e0b',
+                borderWidth: 2.5,
+                borderDash: [7, 5],
+                pointRadius: 0,
+                fill: false
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: { color: textColor, font: { size: 11, weight: 'bold' }, boxWidth: 12 }
+              },
+              tooltip: {
+                callbacks: {
+                  label: ctx => `${ctx.dataset.label}: ${formatIdNum(ctx.parsed.y)} menit`
+                }
+              }
+            },
+            scales: {
+              x: { ticks: { color: textColor, font: { weight: 'bold', size: 11 } }, grid: { display: false } },
+              y: {
+                beginAtZero: true,
+                title: { display: true, text: 'Menit', color: textColor, font: { weight: 'bold' } },
+                ticks: { color: textColor },
+                grid: { color: gridColor }
+              }
+            }
+          }
+        });
+      }
+
+      // 2) Grafik Tren Total Time per Siklus
+      const ctx2 = document.getElementById('cycleTrendChart')?.getContext('2d');
+      const orderedLogs = [...(appState.logs || [])].slice(0, 20).reverse();
+      document.getElementById('chartTrendCount').textContent = `${orderedLogs.length} siklus`;
+      if (ctx2) {
+        if (cycleTrendChartInstance) cycleTrendChartInstance.destroy();
+        cycleTrendChartInstance = new Chart(ctx2, {
+          type: 'bar',
+          data: {
+            labels: orderedLogs.map(l => l.id.replace('LC-', '')),
+            datasets: [
+              {
+                label: 'Total Time (WT)',
+                data: orderedLogs.map(l => Number(l.wtMin)),
+                backgroundColor: orderedLogs.map(l => Number(l.wtMin) <= cfg.c23Minutes ? '#059669' : '#dc2626'),
+                borderRadius: 4
+              },
+              {
+                label: `Batas C23 (${cfg.c23Minutes} mnt)`,
+                data: orderedLogs.map(() => cfg.c23Minutes),
+                type: 'line',
+                borderColor: '#f59e0b',
+                borderWidth: 2,
+                borderDash: [6, 4],
+                pointRadius: 0,
+                fill: false
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: {
+                position: 'bottom',
+                labels: { color: textColor, font: { size: 11, weight: 'bold' }, boxWidth: 12 }
+              },
+              tooltip: {
+                callbacks: {
+                  title: items => {
+                    const log = orderedLogs[items[0].dataIndex];
+                    return log ? `${log.id} — ${log.stationName}` : '';
+                  },
+                  label: ctx => `${ctx.dataset.label}: ${formatIdNum(ctx.parsed.y)} mnt`
+                }
+              }
+            },
+            scales: {
+              x: { ticks: { color: textColor, font: { size: 10 } }, grid: { display: false } },
+              y: {
+                beginAtZero: true,
+                title: { display: true, text: 'Menit', color: textColor, font: { weight: 'bold' } },
+                ticks: { color: textColor },
+                grid: { color: gridColor }
+              }
+            }
+          }
+        });
+      }
+    }
+
+    function renderSettingsView() {
+      const cfg = getActiveConfig();
+      const canConfig = hasPerm('config');
+      document.getElementById('settingsLockAlert').classList.toggle('hidden', canConfig);
+      document.getElementById('cfgSlaInput').value = cfg.slaMinutes;
+      document.getElementById('cfgC23Input').value = cfg.c23Minutes;
+      document.getElementById('cfgMonthlyFreq').value = cfg.monthlyFrequency;
+      document.getElementById('cfgDefaultOp').value = cfg.defaultOperator;
+
+      document.querySelectorAll('#settingsForm input, #settingsForm button').forEach(el => {
+        el.disabled = !canConfig;
+      });
+
+      const list = document.getElementById('cfgStationList');
+      list.innerHTML = cfg.stations.map(s => `
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/80 text-xs">
+          <div class="min-w-0">
+            <div class="font-bold truncate">${esc(s.name)}</div>
+            <div class="text-[10px] text-slate-500 font-mono truncate">${esc(s.id)}</div>
+          </div>
+          ${cfg.stations.length > 1 ? `<button type="button" data-del-station="${esc(s.id)}" ${!canConfig ? 'disabled' : ''} class="text-red-600 hover:text-red-800 font-black px-1.5 cursor-pointer" title="Hapus pos">&times;</button>` : ''}
+        </div>
+      `).join('');
+
+      list.querySelectorAll('[data-del-station]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (!hasPerm('config')) return;
+          const sid = btn.dataset.delStation;
+          const ss = appState.stationStates[sid];
+          if (ss && (ss.status === 'WAITING' || ss.status === 'ON PROCESS')) {
+            showToast('Tidak Bisa Dihapus', 'Pos sedang memiliki panggilan aktif.', 'error');
+            return;
+          }
+          appState.settings.stations = appState.settings.stations.filter(x => x.id !== sid);
+          saveState('Engineering / Admin');
+          renderAll();
+        });
+      });
+    }
+
+    /* =======================================================================
+       8. TICKER REAL-TIME 1 DETIK (TIMER TANPA RE-RENDER PENUH)
+       ======================================================================= */
+    function updateLiveTimersAndSla() {
+      const now = Date.now();
+      const cfg = getActiveConfig();
+      const slaMs = cfg.slaMinutes * 60000;
+      const c23Ms = cfg.c23Minutes * 60000;
+
+      // Update Jam WIB
+      const wibStr = new Intl.DateTimeFormat('id-ID', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hour12: false, timeZone: 'Asia/Jakarta'
+      }).format(now).replace(/\./g, ':');
+      document.getElementById('liveClockWib').textContent = `${wibStr} WIB`;
+
+      // Evaluasi SLA Breach semua pos
+      const breachedStations = [];
+      cfg.stations.forEach(s => {
+        const ss = appState.stationStates[s.id] || { status: 'IDLE' };
+        const call = ss.activeCall;
+        const timerEl = document.querySelector(`[data-station-timer="${s.id}"]`);
+        const slaTagEl = document.querySelector(`[data-sla-tag="${s.id}"]`);
+        const cardEl = document.getElementById(`st-card-${s.id}`);
+        const fifoTimerEl = document.querySelector(`[data-fifo-timer="${s.id}"]`);
+        const fifoBadgeEl = document.querySelector(`[data-fifo-badge="${s.id}"]`);
+
+        if (ss.status === 'WAITING' && call) {
+          const elapsed = Math.max(0, now - call.callTimeMs);
+          const breached = elapsed > slaMs;
+          if (breached) breachedStations.push({ station: s, call, elapsed });
+
+          const mmss = formatElapsedMMSS(elapsed);
+          if (timerEl) timerEl.textContent = mmss;
+          if (fifoTimerEl) {
+            fifoTimerEl.textContent = mmss;
+            fifoTimerEl.className = `px-4 py-3 font-mono font-extrabold text-base tabular-nums ${breached ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`;
+          }
+          if (cardEl) cardEl.classList.toggle('sla-breach-card', breached);
+          if (slaTagEl) {
+            slaTagEl.innerHTML = breached
+              ? `<span class="inline-block px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black uppercase animate-pulse">🚨 SLA BREACH</span>`
+              : `<span class="inline-block px-2 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold">SLA &le; ${formatIdNum(cfg.slaMinutes, 0)}m</span>`;
+          }
+          if (fifoBadgeEl) {
+            fifoBadgeEl.innerHTML = breached
+              ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-600 text-white text-[11px] font-black animate-pulse">🚨 SLA ALERT</span>`
+              : `<span class="px-2.5 py-1 rounded-full bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200 text-[11px] font-extrabold">WAITING</span>`;
+          }
+        } else if (ss.status === 'ON PROCESS' && call) {
+          const totalElapsed = Math.max(0, now - call.callTimeMs);
+          const overC23 = totalElapsed > c23Ms;
+          const mmss = formatElapsedMMSS(totalElapsed);
+          if (timerEl) timerEl.textContent = mmss;
+          if (fifoTimerEl) fifoTimerEl.textContent = mmss;
+          if (cardEl) cardEl.classList.remove('sla-breach-card');
+          if (slaTagEl) {
+            slaTagEl.innerHTML = overC23
+              ? `<span class="inline-block px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black">OVER C23</span>`
+              : `<span class="inline-block px-2 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-[10px] font-bold">C23 &le; ${cfg.c23Minutes}m</span>`;
+          }
+          if (fifoBadgeEl) {
+            fifoBadgeEl.innerHTML = `<span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200 text-[11px] font-extrabold">ON PROCESS</span>`;
+          }
+        } else {
+          if (cardEl) cardEl.classList.remove('sla-breach-card');
+          if (slaTagEl) slaTagEl.innerHTML = '';
+          if (ss.status === 'IDLE' && timerEl) timerEl.textContent = '00:00';
+        }
+      });
+
+      // Update Timer Besar di Terminal Operator
+      const opStId = document.getElementById('opStation').value || cfg.stations[0]?.id;
+      const opSs = appState.stationStates[opStId] || { status: 'IDLE' };
+      const opCard = document.getElementById('opLiveStatusCard');
+      const opTimerEl = document.getElementById('opTimerValue');
+      const opTimerLabel = document.getElementById('opTimerLabel');
+      const opSlaBar = document.getElementById('opSlaProgressBar');
+      const opSlaTxt = document.getElementById('opSlaProgressText');
+      const opC23Bar = document.getElementById('opC23ProgressBar');
+      const opC23Txt = document.getElementById('opC23ProgressText');
+
+      if (opSs.status === 'WAITING' && opSs.activeCall) {
+        const waitMs = Math.max(0, now - opSs.activeCall.callTimeMs);
+        const breached = waitMs > slaMs;
+        opTimerLabel.textContent = breached ? 'ELAPSED WAITING — SLA TERLEWATI!' : 'Elapsed Waiting Time';
+        opTimerEl.textContent = formatElapsedMMSS(waitMs);
+        opTimerEl.className = `font-mono text-5xl sm:text-6xl font-extrabold tabular-nums tracking-tight mt-1 ${breached ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`;
+        opCard.classList.toggle('sla-breach-card', breached);
+
+        const slaPct = Math.min(100, (waitMs / slaMs) * 100);
+        opSlaBar.style.width = `${slaPct}%`;
+        opSlaBar.className = `h-full rounded-full transition-all duration-300 ${breached ? 'bg-red-600' : slaPct > 70 ? 'bg-amber-500' : 'bg-emerald-500'}`;
+        opSlaTxt.textContent = `${formatElapsedMMSS(waitMs)} / ${pad2(cfg.slaMinutes)}:00`;
+
+        const c23Pct = Math.min(100, (waitMs / c23Ms) * 100);
+        opC23Bar.style.width = `${c23Pct}%`;
+        opC23Bar.className = `h-full rounded-full transition-all duration-300 ${waitMs > c23Ms ? 'bg-red-600' : 'bg-teal-500'}`;
+        opC23Txt.textContent = `${formatElapsedMMSS(waitMs)} / ${pad2(cfg.c23Minutes)}:00`;
+      } else if (opSs.status === 'ON PROCESS' && opSs.activeCall) {
+        const wtrMs = Math.max(0, opSs.activeCall.responseTimeMs - opSs.activeCall.callTimeMs);
+        const totalMs = Math.max(0, now - opSs.activeCall.callTimeMs);
+        opTimerLabel.textContent = 'Total Elapsed Time (Sedang ON PROCESS)';
+        opTimerEl.textContent = formatElapsedMMSS(totalMs);
+        opTimerEl.className = `font-mono text-5xl sm:text-6xl font-extrabold tabular-nums tracking-tight mt-1 ${totalMs > c23Ms ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`;
+        opCard.classList.remove('sla-breach-card');
+
+        const slaPct = Math.min(100, (wtrMs / slaMs) * 100);
+        opSlaBar.style.width = `${slaPct}%`;
+        opSlaBar.className = `h-full rounded-full ${wtrMs > slaMs ? 'bg-red-600' : 'bg-emerald-500'}`;
+        opSlaTxt.textContent = `${formatElapsedMMSS(wtrMs)} / ${pad2(cfg.slaMinutes)}:00`;
+
+        const c23Pct = Math.min(100, (totalMs / c23Ms) * 100);
+        opC23Bar.style.width = `${c23Pct}%`;
+        opC23Bar.className = `h-full rounded-full transition-all duration-300 ${totalMs > c23Ms ? 'bg-red-600' : 'bg-amber-500'}`;
+        opC23Txt.textContent = `${formatElapsedMMSS(totalMs)} / ${pad2(cfg.c23Minutes)}:00`;
+      } else if (opSs.status === 'COMPLETED' && opSs.lastCompleted) {
+        const lc = opSs.lastCompleted;
+        opTimerLabel.textContent = 'Total Waktu Terakhir (COMPLETED)';
+        opTimerEl.textContent = `${formatIdNum(lc.wtMin, 1)}m`;
+        opTimerEl.className = `font-mono text-5xl sm:text-6xl font-extrabold tabular-nums tracking-tight mt-1 ${lc.wtMin <= cfg.c23Minutes ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`;
+        opCard.classList.remove('sla-breach-card');
+
+        opSlaBar.style.width = `${Math.min(100, (lc.wtrMin / cfg.slaMinutes) * 100)}%`;
+        opSlaBar.className = `h-full rounded-full ${lc.wtrMin > cfg.slaMinutes ? 'bg-red-600' : 'bg-emerald-500'}`;
+        opSlaTxt.textContent = `${formatIdNum(lc.wtrMin)} / ${formatIdNum(cfg.slaMinutes, 0)} mnt`;
+
+        opC23Bar.style.width = `${Math.min(100, (lc.wtMin / cfg.c23Minutes) * 100)}%`;
+        opC23Bar.className = `h-full rounded-full ${lc.wtMin > cfg.c23Minutes ? 'bg-red-600' : 'bg-emerald-600'}`;
+        opC23Txt.textContent = `${formatIdNum(lc.wtMin)} / ${cfg.c23Minutes} mnt`;
+      } else {
+        opTimerLabel.textContent = 'Elapsed Waiting Time';
+        opTimerEl.textContent = '00:00';
+        opTimerEl.className = 'font-mono text-5xl sm:text-6xl font-extrabold tabular-nums tracking-tight text-slate-400 mt-1';
+        opCard.classList.remove('sla-breach-card');
+        opSlaBar.style.width = '0%';
+        opSlaTxt.textContent = `00:00 / ${pad2(cfg.slaMinutes)}:00`;
+        opC23Bar.style.width = '0%';
+        opC23Txt.textContent = `00:00 / ${pad2(cfg.c23Minutes)}:00`;
+      }
+
+      // Banner Global SLA Breach + Beep berkala
+      const banner = document.getElementById('globalSlaBanner');
+      if (breachedStations.length > 0) {
+        banner.classList.remove('hidden');
+        const names = breachedStations.map(b => `${b.station.name} (${formatElapsedMMSS(b.elapsed)})`).join(', ');
+        document.getElementById('globalSlaText').textContent =
+          `PERINGATAN SLA (> ${cfg.slaMinutes} mnt): ${names} — Segera lakukan respons!`;
+        if (audioEnabled && Date.now() >= audioMutedUntil && (Date.now() - lastBeepAt) >= CONFIG.ALERT_REPEAT_SECONDS * 1000) {
+          lastBeepAt = Date.now();
+          playAndonBeep('sla_alert');
+        }
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    /* =======================================================================
+       9. EXPORT CSV (EXCEL INDONESIA UTF-8 BOM)
+       ======================================================================= */
+    function exportLogsToCsv() {
+      if (!hasPerm('exportCsv')) {
+        showToast('Akses Ditolak', 'Operator tidak memiliki izin Export CSV.', 'error');
+        return;
+      }
+      const logs = getFilteredLogs();
+      if (!logs.length) {
+        showToast('Data Kosong', 'Tidak ada data log untuk diekspor.', 'warning');
+        return;
+      }
+      const c23 = getActiveConfig().c23Minutes;
+      const headers = [
+        'ID Log', 'Tanggal', 'Pos Mesin', 'Shift', 'Operator', 'Batch',
+        'Jenis Proses', 'Perlu Cek QA', 'Call Time (TC)', 'Response Time (TR)',
+        'Complete Time (TS)', 'WT_R (menit)', 'W_P (menit)', 'W_T (menit)',
+        `Status C23 (<=${c23} mnt)`, 'Sumber Data'
+      ];
+      const csvCell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = logs.map(l => {
+        const isOk = Number(l.wtMin) <= c23;
+        return [
+          l.id,
+          formatDateId(l.callTimeMs),
+          l.stationName,
+          l.shift,
+          l.operator,
+          l.batch,
+          l.processType,
+          l.needsQa ? 'YA' : 'TIDAK',
+          formatClock(l.callTimeMs),
+          formatClock(l.responseTimeMs),
+          formatClock(l.completeTimeMs),
+          Number(l.wtrMin).toFixed(2).replace('.', ','),
+          Number(l.wpMin).toFixed(2).replace('.', ','),
+          Number(l.wtMin).toFixed(2).replace('.', ','),
+          isOk ? 'OK' : 'OVER',
+          l.source || 'Live'
+        ].map(csvCell).join(';');
+      });
+
+      const content = '\uFEFF' + [headers.map(csvCell).join(';'), ...rows].join('\r\n');
+      const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+      a.href = url;
+      a.download = `Log_Line_Clearance_C23_${stamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('CSV Diunduh', `${logs.length} baris log diekspor (format Excel titik-koma UTF-8).`, 'success');
+    }
+
+    /* =======================================================================
+       10. INISIALISASI EVENT LISTENER & SINKRONISASI ANTAR TAB
+       ======================================================================= */
+    function initEvents() {
+      // Navigasi tab tampilan
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.addEventListener('click', () => setView(btn.dataset.view));
+      });
+
+      // Tombol Modal Role Switcher
+      document.getElementById('btnOpenRoleModal').addEventListener('click', openRoleModal);
+      document.getElementById('btnCloseRoleModal').addEventListener('click', closeRoleModal);
+      document.getElementById('roleModal').addEventListener('click', e => {
+        if (e.target.id === 'roleModal') closeRoleModal();
+      });
+      document.getElementById('roleAuthPanel').addEventListener('submit', submitRoleAuth);
+      document.getElementById('btnCancelRoleAuth').addEventListener('click', hideRoleAuth);
+      document.getElementById('btnToggleRolePwd').addEventListener('click', () => {
+        const input = document.getElementById('rolePasswordInput');
+        input.type = input.type === 'password' ? 'text' : 'password';
+        input.focus();
+      });
+
+      // Buka tab ke-2
+      document.getElementById('btnOpenSecondTab').addEventListener('click', openSecondTab);
+
+      // Audio Toggle & Tes Alarm
+      document.getElementById('btnToggleAudio').addEventListener('click', () => {
+        ensureAudioCtx();
+        audioEnabled = !audioEnabled;
+        audioMutedUntil = 0;
+        document.getElementById('audioIcon').textContent = audioEnabled ? '🔊' : '🔇';
+        document.getElementById('audioLabel').textContent = audioEnabled ? 'Alarm On' : 'Muted';
+        showToast(audioEnabled ? 'Audio Aktif' : 'Audio Dibisukan',
+          audioEnabled ? 'Notifikasi beep Andon aktif.' : 'Notifikasi suara dimatikan.', 'info');
+      });
+
+      document.getElementById('btnTestAudio').addEventListener('click', () => {
+        ensureAudioCtx();
+        audioEnabled = true;
+        audioMutedUntil = 0;
+        document.getElementById('audioIcon').textContent = '🔊';
+        document.getElementById('audioLabel').textContent = 'Alarm On';
+        playAndonBeep('sla_alert');
+        showToast('Tes Alarm SLA', 'Bunyi bip Web Audio API dimainkan.', 'warning');
+      });
+
+      // Theme Dark/Light Toggle
+      document.getElementById('btnToggleTheme').addEventListener('click', () => {
+        const isDark = document.documentElement.classList.toggle('dark');
+        document.getElementById('themeIcon').textContent = isDark ? '☀️' : '🌙';
+        if (currentView === 'analytics') renderCharts();
+      });
+
+      // Wallboard Mode Toggle
+      document.getElementById('btnToggleWallboard').addEventListener('click', () => {
+        const on = document.body.classList.toggle('wallboard-mode');
+        if (on) {
+          document.documentElement.classList.add('dark');
+          document.getElementById('themeIcon').textContent = '☀️';
+          document.getElementById('btnToggleWallboard').textContent = '↩ Keluar Display TV';
+        } else {
+          document.getElementById('btnToggleWallboard').textContent = '🖥 Mode Display TV';
+        }
+      });
+
+      // Global SLA Banner Buttons
+      document.getElementById('btnBannerJumpDashboard').addEventListener('click', () => setView('dashboard'));
+      document.getElementById('btnBannerMute').addEventListener('click', () => {
+        audioMutedUntil = Date.now() + 60000;
+        showToast('Alarm Dibisukan 60 dtk', 'Peringatan visual tetap berkedip hingga direspons.', 'warning');
+      });
+
+      // Form Terminal Operator
+      document.getElementById('opStation').addEventListener('change', () => {
+        renderOperatorView();
+        updateLiveTimersAndSla();
+      });
+      document.querySelectorAll('.process-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedProcess = btn.dataset.process;
+          renderOperatorView();
+        });
+      });
+      document.getElementById('btnGenBatch').addEventListener('click', () => {
+        const sample = CONFIG.SAMPLE_BATCHES[Math.floor(Math.random() * CONFIG.SAMPLE_BATCHES.length)];
+        document.getElementById('opBatch').value = sample;
+      });
+      document.getElementById('btnOneTapCall').addEventListener('click', submitAndonCall);
+
+      // Demo SLA Alert Test Button
+      document.getElementById('btnDemoFastForward').addEventListener('click', demoSimulateSlaBreach);
+
+      // Analytics Filters & Action Buttons
+      ['logSearch', 'logFilterStation', 'logFilterShift', 'logFilterStatus'].forEach(id => {
+        document.getElementById(id).addEventListener('input', renderAnalyticsView);
+        document.getElementById(id).addEventListener('change', renderAnalyticsView);
+      });
+
+      document.getElementById('btnExportCsv').addEventListener('click', exportLogsToCsv);
+
+      document.getElementById('btnLoadToBe').addEventListener('click', () => {
+        appState.logs = buildSimulatedDataset('to_be');
+        appState.datasetLabel = 'Simulasi TO-BE (20 Siklus)';
+        saveState('Load Data TO-BE');
+        showToast('Simulasi TO-BE Dimuat', '20 siklus dimuat (WT_R 2,85 | W_P 16,60 | W_T 19,45 mnt | 75% OK).', 'success');
+        renderAll();
+      });
+
+      document.getElementById('btnLoadAsIs').addEventListener('click', () => {
+        appState.logs = buildSimulatedDataset('as_is');
+        appState.datasetLabel = 'Baseline AS-IS (20 Siklus)';
+        saveState('Load Data AS-IS');
+        showToast('Baseline AS-IS Dimuat', '20 siklus dimuat (WT_R 16,15 | W_P 19,15 | W_T 35,30 mnt | 0% OK).', 'warning');
+        renderAll();
+      });
+
+      document.getElementById('btnResetLogs').addEventListener('click', () => {
+        if (!hasPerm('manageData')) {
+          showToast('Akses Ditolak', 'Hanya Engineering/Admin yang dapat mereset seluruh log.', 'error');
+          return;
+        }
+        if (!confirm('Hapus seluruh log transaksi dan kembalikan status semua pos ke IDLE?')) return;
+        appState.logs = [];
+        appState.datasetLabel = 'Kosong (Live Baru)';
+        Object.keys(appState.stationStates).forEach(k => {
+          appState.stationStates[k] = { status: 'IDLE', activeCall: null, lastCompleted: null };
+        });
+        lastKnownWaitingIds.clear();
+        saveState('Reset oleh Admin');
+        showToast('Data Direset', 'Seluruh log telah dibersihkan dan pos kembali ke IDLE.', 'info');
+        renderAll();
+      });
+
+      // Form Konfigurasi Admin
+      document.getElementById('btnAddStation').addEventListener('click', () => {
+        if (!hasPerm('config')) return;
+        const raw = document.getElementById('cfgNewStationName').value.trim();
+        if (!raw) return;
+        const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `pos-${Date.now()}`;
+        if (appState.settings.stations.some(s => s.id === slug)) {
+          showToast('Pos Sudah Ada', 'Gunakan nama pos mesin yang berbeda.', 'warning');
+          return;
+        }
+        appState.settings.stations.push({ id: slug, name: raw, area: 'Lini Produksi' });
+        appState.stationStates[slug] = { status: 'IDLE', activeCall: null, lastCompleted: null };
+        document.getElementById('cfgNewStationName').value = '';
+        saveState('Tambah Pos (Admin)');
+        renderAll();
+      });
+
+      document.getElementById('settingsForm').addEventListener('submit', e => {
+        e.preventDefault();
+        if (!hasPerm('config')) return;
+        appState.settings.slaMinutes = Math.max(0.5, Number(document.getElementById('cfgSlaInput').value) || CONFIG.SLA_RESPONSE_MINUTES);
+        appState.settings.c23Minutes = Math.max(5, Number(document.getElementById('cfgC23Input').value) || CONFIG.STANDARD_C23_MINUTES);
+        appState.settings.monthlyFrequency = Math.max(1, Number(document.getElementById('cfgMonthlyFreq').value) || CONFIG.MONTHLY_LC_FREQUENCY);
+        appState.settings.defaultOperator = (document.getElementById('cfgDefaultOp').value || CONFIG.DEFAULT_OPERATOR_INITIAL).trim().toUpperCase();
+        saveState('Update Konfigurasi');
+        showToast('Konfigurasi Disimpan', 'Parameter baru aktif di seluruh tab browser.', 'success');
+        renderAll();
+      });
+
+      document.getElementById('btnRestoreConfig').addEventListener('click', () => {
+        if (!hasPerm('config')) return;
+        appState.settings = buildDefaultSettings();
+        ensureStationStatesConsistent();
+        saveState('Pulihkan CONFIG');
+        showToast('Default Dipulihkan', 'Konfigurasi dikembalikan ke nilai const CONFIG.', 'info');
+        renderAll();
+      });
+
+      // =====================================================================
+      // SINKRONISASI REAL-TIME ANTAR TAB BROWSER (localStorage + storage event)
+      // =====================================================================
+      window.addEventListener('storage', event => {
+        if (event.key !== CONFIG.STORAGE_KEY || !event.newValue) return;
+        try {
+          const prevWaiting = new Set(lastKnownWaitingIds);
+          const incoming = JSON.parse(event.newValue);
+          if (!incoming || !incoming.settings) return;
+          appState = incoming;
+          ensureStationStatesConsistent();
+
+          const currWaiting = captureWaitingIds();
+          let hasNewCall = false;
+          currWaiting.forEach(id => {
+            if (!prevWaiting.has(id)) hasNewCall = true;
+          });
+          lastKnownWaitingIds = currWaiting;
+
+          updateSyncBadge(`Sync ${formatClock(incoming.lastUpdated)}`, true);
+          renderAll();
+
+          if (hasNewCall) {
+            playAndonBeep('new_call');
+            showToast('📡 Panggilan Baru Masuk!', `Diperbarui real-time oleh ${incoming.lastActor || 'Tab Lain'}.`, 'error');
+          }
+        } catch (err) {
+          console.warn('Gagal memproses event storage:', err);
+        }
+      });
+
+      // Shortcut keyboard ESC untuk tutup modal
+      window.addEventListener('keydown', e => {
+        if (e.key === 'Escape') closeRoleModal();
+      });
+    }
+
+    function bootstrap() {
+      loadStateFromStorage();
+      lastKnownWaitingIds = captureWaitingIds();
+
+      // Pulihkan peran per-tab (memungkinkan tab 1 Operator, tab 2 Supervisor!)
+      const savedTabRole = sessionStorage.getItem(CONFIG.SESSION_ROLE_KEY);
+      if (savedTabRole && CONFIG.ROLES[savedTabRole]) {
+        currentRole = savedTabRole;
+      } else {
+        currentRole = 'operator';
+      }
+
+      // Isi default operator & contoh batch
+      document.getElementById('opInitial').value = getActiveConfig().defaultOperator || 'MTE';
+      document.getElementById('opBatch').value = CONFIG.SAMPLE_BATCHES[0];
+
+      const role = CONFIG.ROLES[currentRole];
+      document.getElementById('currentRoleBadgeIcon').textContent = role.icon;
+      document.getElementById('currentRoleLabel').textContent = role.label;
+      const noticePill = document.getElementById('noticeRolePill');
+      noticePill.className = `px-2.5 py-0.5 rounded-full font-bold text-[11px] ${role.badgeClass}`;
+      noticePill.textContent = `${role.icon} ${role.label}`;
+      document.getElementById('noticePermissionText').textContent = role.desc;
+
+      initEvents();
+      setView(role.defaultView);
+      updateSyncBadge(`Sync ${formatClock(appState.lastUpdated)}`, false);
+
+      // Ticker 1 detik untuk timer berjalan & evaluasi SLA Alert
+      if (tickerHandle) clearInterval(tickerHandle);
+      tickerHandle = setInterval(updateLiveTimersAndSla, 1000);
+    }
+
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  </script>
+</body>
+</html>
